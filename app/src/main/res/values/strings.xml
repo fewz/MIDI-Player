@@ -172,6 +172,10 @@
     <string name="devices_signal_weak">Sinyal lemah</string>
     <string name="devices_no_midi">HP ini tidak mendukung MIDI.</string>
     <string name="devices_no_midi_body">Kamu tetap bisa memutar dan mengedit lagu; suara keluar dari HP.</string>
+    <string name="devices_refresh">Muat ulang</string>
+    <string name="devices_usb_nothing">Android tidak melihat perangkat USB apa pun. Cek: keyboard menyala, kabel/adaptor OTG terpasang kuat, keyboard dicolok di port \"USB to Host\" (bukan port flashdisk), dan OTG aktif di Pengaturan jika HP memiliki opsinya.</string>
+    <string name="devices_usb_not_midi">Android melihat perangkat USB (%1$s), tetapi bukan sebagai keyboard MIDI. Cek mode USB di keyboard (USB MIDI / bukan audio saja), lalu cabut-colok dan tekan Muat ulang.</string>
+    <string name="devices_usb_midi2">Keyboard terdeteksi sebagai MIDI 2.0 (%1$s). Aplikasi ini belum mendukung MIDI 2.0; ubah keyboard ke mode MIDI 1.0 jika ada.</string>
     <string name="devices_no_usb">Colok keyboard dengan kabel USB OTG.</string>
     <string name="devices_no_ble">HP ini tidak mendukung Bluetooth LE.</string>
     <string name="devices_bt_off">Bluetooth mati.</string>

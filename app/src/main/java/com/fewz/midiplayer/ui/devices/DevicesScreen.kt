@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.BluetoothSearching
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Piano
 import androidx.compose.material.icons.outlined.PianoOff
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -150,9 +151,22 @@ fun DevicesScreen(onBack: () -> Unit, vm: DevicesViewModel = viewModel()) {
                         StatusCard(c, state, onSendSound = midi::setSendSound, onTest = vm::testSound, onDisconnect = midi::disconnect)
                     }
                 }
-                item { SectionHeader(stringResource(R.string.devices_usb)) }
+                item {
+                    SectionHeader(stringResource(R.string.devices_usb)) {
+                        TextButton(onClick = midi::refreshUsbManually, enabled = !state.usbRefreshing) {
+                            if (state.usbRefreshing) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(Dimens.space1))
+                            Text(stringResource(R.string.devices_refresh))
+                        }
+                    }
+                }
                 if (state.usb.isEmpty()) {
                     item { Hint(stringResource(R.string.devices_no_usb)) }
+                    item { UsbDiagnosis(state) }
                 } else {
                     items(state.usb.size) { i -> DeviceRow(state.usb[i], state, vm::connect) }
                 }
@@ -281,6 +295,22 @@ private fun SectionHeader(text: String, trailing: @Composable () -> Unit = {}) {
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         trailing()
     }
+}
+
+/** Why the USB list is empty: nothing on USB at all, a USB device that is not MIDI, or MIDI 2.0 only. */
+@Composable
+private fun UsbDiagnosis(state: DevicesState) {
+    val text = when {
+        state.usbMidi2.isNotEmpty() ->
+            stringResource(R.string.devices_usb_midi2, state.usbMidi2.joinToString(", "))
+        state.usbOther.isNotEmpty() ->
+            stringResource(R.string.devices_usb_not_midi, state.usbOther.joinToString(", "))
+        else -> stringResource(R.string.devices_usb_nothing)
+    }
+    Text(
+        text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = Dimens.space2),
+    )
 }
 
 @Composable

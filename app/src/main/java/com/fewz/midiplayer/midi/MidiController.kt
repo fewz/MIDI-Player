@@ -8,14 +8,22 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.app.PendingIntent
+import androidx.core.content.IntentCompat
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiInputPort
 import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
@@ -60,6 +68,12 @@ data class DevicesState(
     val connectingId: String? = null,
     val failedId: String? = null,
     val connected: KeyboardDevice? = null,
+    /** USB devices Android sees that are not MIDI 1.0 keyboards (names), for the "not detected" hint. */
+    val usbOther: List<String> = emptyList(),
+    /** USB keyboards Android only offers as MIDI 2.0 (UMP), which this app cannot read yet. */
+    val usbMidi2: List<String> = emptyList(),
+    /** A manual refresh is running (the refresh button spins). */
+    val usbRefreshing: Boolean = false,
     /** "Kirim suara ke keyboard": only meaningful when [connected] has an output. */
     val sendSound: Boolean = true,
 ) {
@@ -98,6 +112,10 @@ class MidiController(context: Context) {
     val lost: SharedFlow<Unit> = _lost.asSharedFlow()
 
     private val usbInfos = HashMap<String, MidiDeviceInfo>()
+    private val rawCandidates = HashMap<String, RawUsbCandidate>()
+    private var raw: RawUsbConnection? = null
+    /** Device id waiting for the USB permission dialog. */
+    private var permissionFor: String? = null
     private val bleDevices = HashMap<String, BluetoothDevice>()
     private val bleFound = LinkedHashMap<String, KeyboardDevice>()
 
@@ -118,8 +136,33 @@ class MidiController(context: Context) {
         }
     }
 
+    private val usbManager: UsbManager? = app.getSystemService(UsbManager::class.java)
+
+    // Plain USB attach/detach: the MIDI service needs a moment after attach before the keyboard
+    // shows up as a MIDI device, so refresh now and again a little later.
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == ACTION_USB_PERMISSION) return onUsbPermission(intent)
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                val gone = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                if (gone != null && raw?.device?.deviceName == gone.deviceName) onConnectionLost()
+            }
+            refreshUsb()
+            handler.postDelayed({ refreshUsb() }, USB_SETTLE_MS)
+        }
+    }
+
     init {
         midiManager?.registerDeviceCallback(deviceCallback, handler)
+        ContextCompat.registerReceiver(
+            app, usbReceiver,
+            IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+                addAction(ACTION_USB_PERMISSION)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         refreshUsb()
     }
 
@@ -128,12 +171,70 @@ class MidiController(context: Context) {
     fun refreshUsb() {
         val mm = midiManager ?: return
         usbInfos.clear()
-        val list = mm.devices.filter { it.type == MidiDeviceInfo.TYPE_USB }.map { info ->
+        val midi1 = midi1Devices(mm).filter { it.type == MidiDeviceInfo.TYPE_USB }
+        val list = midi1.map { info ->
             val id = "usb:${info.id}"
             usbInfos[id] = info
             KeyboardDevice(id, nameOf(info), Transport.USB, hasInput = info.outputPortCount > 0, hasOutput = info.inputPortCount > 0)
         }
-        _state.update { it.copy(usb = list) }
+        val midi2 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mm.getDevicesForTransport(MidiManager.TRANSPORT_UNIVERSAL_MIDI_PACKETS)
+                .filter { it.type == MidiDeviceInfo.TYPE_USB }.map(::nameOf)
+        } else {
+            emptyList()
+        }
+        // USB devices Android's MIDI service did not take: vendor-specific USB-MIDI keyboards
+        // (older Yamaha PSR...) are opened by the app itself; the rest only feed the hint.
+        val taken = midi1.mapNotNull(::usbDeviceOf).map { it.deviceName }.toSet()
+        rawCandidates.clear()
+        val rawList = mutableListOf<KeyboardDevice>()
+        val other = mutableListOf<String>()
+        for (d in usbManager?.deviceList?.values.orEmpty()) {
+            if (d.deviceName in taken) continue
+            val name = usbName(d)
+            val cand = RawUsbMidi.find(d)
+            if (cand == null) {
+                // interface classes help diagnose a keyboard that is still not recognised
+                val classes = (0 until d.interfaceCount).joinToString("/") { "%02x".format(d.getInterface(it).interfaceClass) }
+                if (name !in midi2) other += "$name, kelas $classes"
+                continue
+            }
+            val id = "raw:${d.deviceName}"
+            rawCandidates[id] = cand
+            rawList += KeyboardDevice(id, name, Transport.USB, hasInput = cand.inEndpoint != null, hasOutput = cand.outEndpoint != null)
+        }
+        val all = list + rawList
+        _state.update { it.copy(usb = all, usbMidi2 = midi2, usbOther = if (all.isEmpty()) other else emptyList()) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun usbDeviceOf(info: MidiDeviceInfo): UsbDevice? =
+        info.properties.getParcelable(MidiDeviceInfo.PROPERTY_USB_DEVICE) as? UsbDevice
+
+    /** Refresh button: re-reads the lists twice (now and after the MIDI service settles). */
+    fun refreshUsbManually() {
+        _state.update { it.copy(usbRefreshing = true) }
+        refreshUsb()
+        handler.postDelayed({
+            refreshUsb()
+            _state.update { it.copy(usbRefreshing = false) }
+        }, USB_SETTLE_MS)
+    }
+
+    private fun midi1Devices(mm: MidiManager): Collection<MidiDeviceInfo> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
+        } else {
+            @Suppress("DEPRECATION")
+            mm.devices.toList()
+        }
+
+    private fun usbName(d: UsbDevice): String {
+        val product = runCatching { d.productName }.getOrNull()
+        val maker = runCatching { d.manufacturerName }.getOrNull()
+        return listOfNotNull(maker, product).joinToString(" ").ifEmpty {
+            "USB %04x:%04x".format(d.vendorId, d.productId)
+        }
     }
 
     private fun nameOf(info: MidiDeviceInfo): String {
@@ -223,6 +324,7 @@ class MidiController(context: Context) {
         if (_state.value.connectingId != null) return
         closeConnection()
         _state.update { it.copy(connected = null, connectingId = device.id, failedId = null) }
+        if (device.id.startsWith("raw:")) return connectRaw(device)
         val listener = MidiManager.OnDeviceOpenedListener { opened ->
             if (_state.value.connectingId != device.id) {
                 opened?.close()
@@ -278,6 +380,44 @@ class MidiController(context: Context) {
         }
     }
 
+    // ---- raw USB (keyboards Android's MIDI service does not take) ---------------------------
+
+    private fun connectRaw(device: KeyboardDevice) {
+        val cand = rawCandidates[device.id] ?: return fail(device)
+        val um = usbManager ?: return fail(device)
+        if (um.hasPermission(cand.device)) return openRaw(device, cand)
+        // Android asks the user once; the answer comes back as ACTION_USB_PERMISSION.
+        permissionFor = device.id
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val pi = PendingIntent.getBroadcast(app, 0, Intent(ACTION_USB_PERMISSION).setPackage(app.packageName), flags)
+        try {
+            um.requestPermission(cand.device, pi)
+        } catch (_: Exception) {
+            permissionFor = null
+            fail(device)
+        }
+    }
+
+    private fun onUsbPermission(intent: Intent) {
+        val id = permissionFor ?: return
+        permissionFor = null
+        val device = _state.value.usb.firstOrNull { it.id == id }
+        val cand = rawCandidates[id]
+        if (device == null || cand == null || _state.value.connectingId != id) return
+        val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+        if (granted) openRaw(device, cand) else fail(device)
+    }
+
+    private fun openRaw(device: KeyboardDevice, cand: RawUsbCandidate) {
+        parser.reset()
+        val conn = try { usbManager?.openDevice(cand.device) } catch (_: Exception) { null }
+        val opened = RawUsbConnection.open(conn, cand) { midi ->
+            parser.feed(midi) { _input.tryEmit(it) }
+        } ?: return fail(device)
+        raw = opened
+        _state.update { it.copy(connected = device, connectingId = null, failedId = null, sendSound = true) }
+    }
+
     private fun fail(device: KeyboardDevice) {
         connectJob?.cancel()
         _state.update { it.copy(connectingId = null, failedId = device.id) }
@@ -298,6 +438,8 @@ class MidiController(context: Context) {
     }
 
     private fun closeConnection() {
+        raw?.close()
+        raw = null
         try { outputPort?.close() } catch (_: IOException) {}
         try { inputPort?.close() } catch (_: IOException) {}
         try { openDevice?.close() } catch (_: IOException) {}
@@ -313,6 +455,7 @@ class MidiController(context: Context) {
 
     /** Sends raw bytes to the keyboard; false when nothing is connected for output. */
     fun send(bytes: ByteArray): Boolean {
+        raw?.let { return it.send(bytes) }
         val port = inputPort ?: return false
         return try {
             port.send(bytes, 0, bytes.size)
@@ -336,6 +479,9 @@ class MidiController(context: Context) {
     }
 
     companion object {
+        /** Time the MIDI service needs after a USB attach before the keyboard is listed. */
+        const val USB_SETTLE_MS = 700L
+        const val ACTION_USB_PERMISSION = "com.fewz.midiplayer.USB_PERMISSION"
         const val BLE_MIDI_SERVICE = "03B80E5A-EDE8-4B33-A751-6CE34EC4C700"
         const val SCAN_MILLIS = 15_000L
         const val CONNECT_MILLIS = 15_000L
