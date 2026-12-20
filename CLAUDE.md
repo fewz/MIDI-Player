@@ -13,6 +13,15 @@ made by MIDITranscriptor (C:\Projects\MIDITranscriptor) and saves in the same fo
 - Machine-specific: JDK 21 and the Android SDK are those in `C:\Projects\clean-photo\.tools\`
   (`JAVA_HOME`, `sdk.dir` in `local.properties`, which is gitignored).
 
+## Signing
+- Debug APKs (local and CI) are signed with one fixed key, `signing/debug.keystore`
+  (gitignored; password `android`, alias `androiddebugkey`), so a new APK installs over the old
+  one and the song library on the phone is kept. A different key forces an uninstall.
+- CI writes it from the GitHub secret `DEBUG_KEYSTORE_BASE64` (base64 of the file); the build
+  fails if the secret is missing.
+- Keep a backup of `signing/debug.keystore`: if it is lost, the next install needs an uninstall.
+- There is no release key yet.
+
 ## Layout
 - `app/` Android app (ui/, roll/, midi/, audio/, editor/, practice/, data/)
 - `midi-core/` MIDI file format + song model

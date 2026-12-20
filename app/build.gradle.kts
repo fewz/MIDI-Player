@@ -16,6 +16,23 @@ android {
         versionName = "0.1.0"
     }
 
+    // One fixed debug key for local and CI builds, so every debug APK can be
+    // installed over the previous one (a different key forces an uninstall,
+    // which deletes the song library). The file is gitignored; CI writes it
+    // from the DEBUG_KEYSTORE_BASE64 secret. Without it, Gradle falls back to
+    // the machine's own ~/.android/debug.keystore.
+    val sharedDebugKeystore = rootProject.file("signing/debug.keystore")
+    signingConfigs {
+        getByName("debug") {
+            if (sharedDebugKeystore.exists()) {
+                storeFile = sharedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
