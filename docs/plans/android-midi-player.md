@@ -250,8 +250,8 @@ The user accepted every recommendation:
 
 ## Progress
 - [x] 1. [manager] CLAUDE.md, .gitignore, first commit
-- [ ] 2. [engineer] skeleton
-- [ ] 3. [engineer] midi-core
-- [ ] 4. [designer] design spec
+- [x] 2. [engineer] skeleton (AGP 8.13, Kotlin 2.2.20, Gradle 8.14.3, Compose BOM 2025.09)
+- [x] 3. [engineer] midi-core (13 tests)
+- [x] 4. [designer] design spec (open decisions waiting for the user)
 - [ ] 5-10. [engineer] app features
 - [ ] 11. [manager] verify
