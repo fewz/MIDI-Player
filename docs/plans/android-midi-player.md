@@ -252,6 +252,6 @@ The user accepted every recommendation:
 - [x] 1. [manager] CLAUDE.md, .gitignore, first commit
 - [x] 2. [engineer] skeleton (AGP 8.13, Kotlin 2.2.20, Gradle 8.14.3, Compose BOM 2025.09)
 - [x] 3. [engineer] midi-core (13 tests)
-- [x] 4. [designer] design spec (open decisions waiting for the user)
-- [ ] 5-10. [engineer] app features
-- [ ] 11. [manager] verify
+- [x] 4. [designer] design spec (decisions: spec section 7, incl. autosave draft)
+- [x] 5-10. [engineer] app features (library, player, devices, practice, editor; 215 unit tests)
+- [ ] 11. [manager] verify: checks pass 2026-12-20; phone test by the user still open

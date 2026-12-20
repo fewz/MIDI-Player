@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Launcher icon foreground: four piano keys (C D E F) with a blue hit line and glow,
+  falling note bars in the hand colours (left #5EB8FF / #2F7FC4, right #5FD39A).
+  Keys hit by a bar are lit in the hand colour, as in the player.
+  Everything stays inside the 66 dp safe circle (centre 54,54, radius 33).
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- hit-line glow -->
+    <path android:pathData="M32,52h44v9h-44z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54" android:startY="61"
+                android:endX="54" android:endY="52"
+                android:startColor="#595EB8FF"
+                android:endColor="#005EB8FF" />
+        </aapt:attr>
+    </path>
+
+    <!-- falling notes -->
+    <!-- left hand, C (lands on the hit line) -->
+    <path android:fillColor="#5EB8FF"
+        android:pathData="M36,42h4a1.5,1.5 0,0 1,1.5 1.5v16.5h-7v-16.5a1.5,1.5 0,0 1,1.5 -1.5z" />
+    <!-- left hand, C# (black-key note, still falling) -->
+    <path android:fillColor="#2F7FC4"
+        android:pathData="M42.2,24h1.6a1.2,1.2 0,0 1,1.2 1.2v11.6a1.2,1.2 0,0 1,-1.2 1.2h-1.6a1.2,1.2 0,0 1,-1.2 -1.2v-11.6a1.2,1.2 0,0 1,1.2 -1.2z" />
+    <!-- right hand, E (long note, lands on the hit line) -->
+    <path android:fillColor="#5FD39A"
+        android:pathData="M58,28h4a1.5,1.5 0,0 1,1.5 1.5v30.5h-7v-30.5a1.5,1.5 0,0 1,1.5 -1.5z" />
+    <!-- right hand, F (still falling) -->
+    <path android:fillColor="#5FD39A"
+        android:pathData="M69,30h4a1.5,1.5 0,0 1,1.5 1.5v13a1.5,1.5 0,0 1,-1.5 1.5h-4a1.5,1.5 0,0 1,-1.5 -1.5v-13a1.5,1.5 0,0 1,1.5 -1.5z" />
+
+    <!-- hit line -->
+    <path android:fillColor="#5EB8FF" android:pathData="M32,60h44v2h-44z" />
+
+    <!-- white keys: C (lit left), D, E (lit right), F -->
+    <path android:fillColor="#5EB8FF"
+        android:pathData="M32.5,62.5h10v14a1.5,1.5 0,0 1,-1.5 1.5h-7a1.5,1.5 0,0 1,-1.5 -1.5z" />
+    <path android:fillColor="#E8E9EC"
+        android:pathData="M43.5,62.5h10v14a1.5,1.5 0,0 1,-1.5 1.5h-7a1.5,1.5 0,0 1,-1.5 -1.5z" />
+    <path android:fillColor="#5FD39A"
+        android:pathData="M54.5,62.5h10v14a1.5,1.5 0,0 1,-1.5 1.5h-7a1.5,1.5 0,0 1,-1.5 -1.5z" />
+    <path android:fillColor="#E8E9EC"
+        android:pathData="M65.5,62.5h10v14a1.5,1.5 0,0 1,-1.5 1.5h-7a1.5,1.5 0,0 1,-1.5 -1.5z" />
+
+    <!-- black keys: C#, D# -->
+    <path android:fillColor="#16181D"
+        android:pathData="M39.7,62h6.6v9a1,1 0,0 1,-1 1h-4.6a1,1 0,0 1,-1 -1z" />
+    <path android:fillColor="#16181D"
+        android:pathData="M50.7,62h6.6v9a1,1 0,0 1,-1 1h-4.6a1,1 0,0 1,-1 -1z" />
+</vector>

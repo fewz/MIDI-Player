@@ -737,10 +737,24 @@ Pitch names: `C4` = MIDI 60 (as the web editor), sharps with `#` (`F#3`). Times:
 | File | Status |
 |---|---|
 | `docs/design/android-midi-player.md` | new (this spec) |
-| `app/src/main/java/**/ui/theme/` (`Color.kt`, `Theme.kt`, `Type.kt`, `MidiPlayerColors`) | not written yet: designer-owned per `CLAUDE.md`, but the manager asked for no files outside `docs/design/` while the skeleton is being built. Either the designer writes them in a follow-up or the engineer types them from sections 1.1–1.4 |
-| `app/src/main/res/drawable/` icons | none needed if `material-icons-extended` is used; otherwise vectors for the icon names in section 2 |
+| `app/src/main/java/com/fewz/midiplayer/ui/theme/Color.kt` | written: base palette, hand/key colours, `MidiPlayerColors` (1.2) with helpers `hand()`, `expect()`, `userKey()`, `wrong()`, `idleKey()`, `MidiPlayerAlpha` constants |
+| `.../ui/theme/Type.kt` | written: `MidiPlayerTypography` (1.3), `TextStyle.tabular()`, `MidiPlayerTextStyles` (toolbar title 15 sp, ruler 10 sp, playhead pill, key label) |
+| `.../ui/theme/Dimens.kt` | written: every dp/sp size of sections 1.4–3 (`Dimens.*`) |
+| `.../ui/theme/Theme.kt` | written: `MidiPlayerColorScheme` (1.1), `MidiPlayerShapes`, `LocalMidiPlayerColors`, `MidiPlayerTheme { }`, accessor `MidiPlayerTheme.colors` / `.dimens`. Dark only, no dynamic colour |
+| `app/src/main/res/drawable/ic_launcher_foreground.xml`, `ic_launcher_background.xml`, `res/mipmap-anydpi-v26/ic_launcher.xml`, `ic_launcher_round.xml` | written: adaptive launcher icon (below) |
+| `app/src/main/res/drawable/` UI icons | none needed if `material-icons-extended` is used; otherwise vectors for the icon names in section 2 |
 
-No code, build files or assets were changed.
+#### Launcher icon
+- Adaptive icon, vectors only (minSdk 26). Background: solid `stage` `#0B0C10`.
+- Foreground (108 dp viewport, all inside the 66 dp safe circle): four keys C D E F (x 32–76,
+  y 62–78) with two black keys; 2 dp `hitLine` at y 60 with the 0.35 → 0 glow above; falling
+  bars: left hand on C (`leftLight`, lands on the line, key C lit blue), left hand on C#
+  (`leftDark`, still falling), right hand on E (`rightLight`, long, lands, key E lit green),
+  right hand on F (still falling).
+- `<monochrome>` (Android 13 themed icons) reuses the foreground; the black keys merge into the
+  key silhouette there, the bars stay readable.
+- Manifest: `android:icon="@mipmap/ic_launcher"` and `android:roundIcon="@mipmap/ic_launcher_round"`
+  on `<application>` (engineer).
 
 ---
 
@@ -778,3 +792,18 @@ No code, build files or assets were changed.
 14. **Process death / app in background with unsaved edits**: no autosave draft is designed;
     edits survive rotation (landscape-locked anyway) and short background stays through saved
     state, but a killed process loses them. A draft autosave could come later.
+
+## 7. Decisions (2026-12-20)
+The user accepted the manager's recommendations:
+- 1–13: as recommended above (one-finger scroll on empty space; fitted-then-growing keyboard;
+  Save visible / Save as in `⋮`; no editing during playback; violet pressed keys; app-played
+  hand at 50 %; card buttons open the original; delete song / version included; default hand
+  choice as in 9; keep the 5 MB import limit as a sanity check; no simplify / mute in v1;
+  one keyboard at a time; speed slider disabled when `MediaPlayer` cannot change speed).
+- 14: **changed** — the editor keeps an **autosave draft**: after every finished edit
+  (debounced ~2 s) and on `onStop`, the current notes are written to
+  `library/<song-id>/draft.json` (never over `original.mid` or a version). Opening the editor
+  on a song with a draft shows a dialog: "Ada perubahan yang belum disimpan dari sesi
+  sebelumnya." with `Lanjutkan` (load the draft, marked unsaved) / `Buang` (delete the draft).
+  The draft is deleted after Save / Save as or Buang. Dialog style: same as the leave dialog
+  (section 2).

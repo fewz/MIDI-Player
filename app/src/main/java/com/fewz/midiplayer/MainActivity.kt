@@ -1,39 +1,48 @@
 package com.fewz.midiplayer
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.core.content.IntentCompat
+import com.fewz.midiplayer.ui.AppNav
 import com.fewz.midiplayer.ui.theme.MidiPlayerTheme
 
 class MainActivity : ComponentActivity() {
+    private val container get() = (application as MidiPlayerApp).container
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (savedInstanceState == null) offerImport(intent)
         setContent {
             MidiPlayerTheme {
-                HomeScreen()
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    AppNav()
+                }
             }
         }
     }
-}
 
-@Composable
-fun HomeScreen() {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        offerImport(intent)
+    }
+
+    /** "Open with" (VIEW) and share (SEND) of a .mid file: the library screen imports it. */
+    private fun offerImport(intent: Intent?) {
+        val uri: Uri? = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
         }
+        if (uri != null) container.offerImport(uri)
     }
 }
