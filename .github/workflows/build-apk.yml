@@ -15,18 +15,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
-      # The runner image has the Android SDK (ANDROID_HOME); missing platforms
-      # or build-tools are downloaded by the Android Gradle plugin.
-      - uses: android-actions/setup-android@v3
-
-      - uses: gradle/actions/setup-gradle@v4
+      # The runner image already has the Android SDK (ANDROID_HOME); missing
+      # platforms or build-tools are downloaded by the Android Gradle plugin.
+      - uses: gradle/actions/setup-gradle@v5
 
       - name: Unit tests
         run: ./gradlew :midi-core:test :app:testDebugUnitTest --console=plain
@@ -35,7 +33,7 @@ jobs:
         run: ./gradlew :app:assembleDebug --console=plain
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: midi-player-debug-${{ github.run_number }}-${{ github.sha }}
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -44,7 +42,7 @@ jobs:
 
       - name: Upload test reports on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: test-reports-${{ github.run_number }}
           path: |
