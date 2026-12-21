@@ -9,7 +9,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.fewz.midi.Hand
 import com.fewz.midiplayer.AppContainer
 import com.fewz.midiplayer.MidiPlayerApp
 import com.fewz.midiplayer.R
@@ -22,13 +21,17 @@ import com.fewz.midiplayer.editor.EditorState
 import com.fewz.midiplayer.editor.ScrollMath
 import com.fewz.midiplayer.editor.VersionNameRules
 import com.fewz.midiplayer.practice.ClockMath
+import com.fewz.midiplayer.midi.MidiEvent
 import com.fewz.midiplayer.practice.KeyKind
+import com.fewz.midiplayer.practice.KeyState
 import com.fewz.midiplayer.practice.PracticeEngine
+import com.fewz.midiplayer.practice.PracticeFrame
 import com.fewz.midiplayer.practice.UserHands
 import com.fewz.midiplayer.roll.PitchRange
 import com.fewz.midiplayer.roll.RollViewport
 import com.fewz.midiplayer.ui.common.ToastKind
 import com.fewz.midiplayer.ui.common.ToastMessage
+import com.fewz.midiplayer.ui.player.PendingKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -55,6 +58,10 @@ data class EditorUi(
     val file: String? = null,
     val multiSelect: Boolean = false,
     val playing: Boolean = false,
+    /** The hand(s) the user plays on the keyboard during playback (shared with the player). */
+    val hands: UserHands = UserHands.NONE,
+    /** Wait mode: playback stops at each chord of the user's hand until it is pressed. */
+    val waitMode: Boolean = false,
     val saving: Boolean = false,
     /** A draft of an earlier session waits for the user's answer. */
     val draftPrompt: Boolean = false,
@@ -64,9 +71,6 @@ data class EditorUi(
     val defaultName: String = "edit 1",
 )
 
-/** A lit key: the hand colour, or null for a key the user pressed (violet). */
-data class KeyLit(val hand: Hand?)
-
 /** New / pasted notes flash once; [stamp] changes for every flash. */
 data class Flash(val ids: Set<Long>, val stamp: Long)
 
@@ -74,8 +78,12 @@ data class Flash(val ids: Set<Long>, val stamp: Long)
  * Editor logic around the immutable [EditorState]: loading (original, version, draft), every action,
  * the playhead and window, the keyboard range, playback, saving and the autosave draft.
  *
- * Editing is refused while playing or saving (spec decision 4). Every finished edit calls [finishEdit]:
- * the keyboard range may grow and the draft is written ~2 s later.
+ * Playback is practice as in the player: the user's hand ([EditorUi.hands]) is played on the keyboard,
+ * the app plays the rest, and wait mode holds the clock at each chord of the user's hand.
+ *
+ * Editing is refused while saving (spec decision 4). An edit while playing pauses first and then
+ * happens (plan editor-practice, decision 1). Every finished edit calls [finishEdit]: the keyboard
+ * range may grow and the draft is written ~2 s later.
  */
 class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewModel(app) {
     private val container: AppContainer = (app as MidiPlayerApp).container
@@ -83,6 +91,8 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
     private val midi = container.midi
     val songId: String = checkNotNull(handle["songId"])
     private val openVersion: String? = handle.get<String>("version")?.takeIf { it.isNotEmpty() }
+    /** Where the playhead starts: the player's time when "Edit" was pressed (0 when opened from the library). */
+    private val openTime: Double = handle.get<String>("t")?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
 
     private val _editor = MutableStateFlow(EditorState(emptyList()))
     val editor: StateFlow<EditorState> = _editor.asStateFlow()
@@ -104,14 +114,23 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
     var range by mutableStateOf(PitchRange.EMPTY_SONG)
         private set
 
-    /** Lit keys: notes sounding in the editor's playback and keys tapped on the screen. */
-    var keys by mutableStateOf<Map<Int, KeyLit>>(emptyMap())
+    /** Lit keys: the practice engine's keys while playing, keys held on the keyboard, keys tapped on the screen. */
+    var keys by mutableStateOf<Map<Int, KeyState>>(emptyMap())
+        private set
+
+    /** Wall clock (seconds) of the last frame; the flash of a pressed key fades on this clock. */
+    var wallNow by mutableDoubleStateOf(0.0)
+        private set
+
+    /** Keys the song has been waiting for for over a second; empty otherwise. */
+    var waitPill by mutableStateOf<List<PendingKey>>(emptyList())
         private set
     var flash by mutableStateOf<Flash?>(null)
         private set
 
     val isPlaying: Boolean get() = _ui.value.playing
-    val canEdit: Boolean get() = _ui.value.let { it.load is EditorLoad.Ready && !it.playing && !it.saving && !it.draftPrompt }
+    /** Whether an edit may happen now (while playing too: the edit pauses first). */
+    val canEdit: Boolean get() = _ui.value.let { it.load is EditorLoad.Ready && !it.saving && !it.draftPrompt }
 
     private var fullKeyboard = false
     private var pendingDraft: Draft? = null
@@ -124,8 +143,11 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
     private var playJob: Job? = null
     private var lastFrameNanos = 0L
     private var graceUntil = 0.0
-    private var engineKeys = emptyMap<Int, KeyLit>()
+    private var engineKeys = emptyMap<Int, KeyState>()
     private var tapped = emptySet<Int>()
+    /** Keys held on the MIDI keyboard (shown while paused; fed to a new engine at Play). */
+    private val held = HashMap<Int, Double>()
+    private var waitingSince = 0.0
 
     // ---- draft ------------------------------------------------------------------------------
     private var draftJob: Job? = null
@@ -139,9 +161,32 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         }
         load()
         viewModelScope.launch {
+            midi.input.collect { e ->
+                val now = nowSeconds()
+                when (e) {
+                    is MidiEvent.NoteOn -> {
+                        held[e.pitch] = now
+                        engine?.noteOn(e.pitch, now)
+                    }
+                    is MidiEvent.NoteOff -> {
+                        held.remove(e.pitch)
+                        engine?.noteOff(e.pitch, now)
+                    }
+                    is MidiEvent.AllNotesOff -> {
+                        held.clear()
+                        engine?.releaseAllKeys()
+                    }
+                }
+                if (engine == null) publishKeys()
+            }
+        }
+        viewModelScope.launch {
             midi.lost.collect {
                 val wasPlaying = isPlaying
                 pause()
+                held.clear()
+                publishKeys()
+                if (_ui.value.waitMode) _ui.update { it.copy(waitMode = false) }
                 toast(if (wasPlaying) R.string.kb_lost_paused else R.string.kb_lost, ToastKind.ERROR)
             }
         }
@@ -157,7 +202,10 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
 
     // ---- loading --------------------------------------------------------------------------
 
-    private class Loaded(val title: String, val versions: Set<String>, val default: String, val song: com.fewz.midi.Song, val draft: Draft?)
+    private class Loaded(
+        val title: String, val versions: Set<String>, val default: String, val song: com.fewz.midi.Song, val draft: Draft?,
+        val handChoice: String?,
+    )
 
     fun load() {
         _ui.update { it.copy(load = EditorLoad.Loading) }
@@ -168,9 +216,12 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
                     val song = if (openVersion == null) library.loadOriginal(songId) else library.loadVersion(songId, openVersion)
                     Loaded(
                         entry.title, entry.versions.map { it.name }.toSet(), library.defaultVersionName(songId), song,
-                        library.loadDraft(songId),
+                        library.loadDraft(songId), entry.lastHandChoice,
                     )
                 }
+                val connected = midi.state.value.connected != null
+                val remembered = loaded.handChoice?.let { c -> UserHands.entries.firstOrNull { it.name == c } }
+                val hands = if (connected) remembered ?: UserHands.BOTH else UserHands.NONE
                 var draft = loaded.draft
                 if (draft != null && !EditorState.open(draft.song, saved = loaded.song).isDirty) {
                     withContext(Dispatchers.IO) { library.deleteDraft(songId) } // nothing to recover
@@ -179,12 +230,12 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
                 val state = EditorState.open(loaded.song)
                 _editor.value = state
                 range = initialRange(state)
-                time = 0.0
+                time = ScrollMath.clampTime(openTime, state.songEnd)
                 pendingDraft = draft
                 _ui.update {
                     it.copy(
                         load = EditorLoad.Ready, title = loaded.title, versionNames = loaded.versions,
-                        defaultName = loaded.default, draftPrompt = draft != null,
+                        defaultName = loaded.default, draftPrompt = draft != null, hands = hands, waitMode = false,
                     )
                 }
             } catch (e: LibraryException) {
@@ -240,6 +291,7 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
     fun toggleMultiSelect() = _ui.update { it.copy(multiSelect = !it.multiSelect) }
 
     fun tapNote(id: Long) {
+        if (isPlaying) pause()
         val multi = _ui.value.multiSelect
         _editor.update { if (multi) it.toggle(id) else it.select(id) }
     }
@@ -260,6 +312,7 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
 
     private inline fun edit(grabFlash: Boolean = false, crossinline f: (EditorState) -> EditorState) {
         if (!canEdit) return
+        if (isPlaying) pause()
         val before = _editor.value
         _editor.update { f(it) }
         if (grabFlash && _editor.value.notes !== before.notes) flash = Flash(_editor.value.selection, ++flashStamp)
@@ -286,6 +339,7 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
      */
     fun nudge(semitones: Int, seconds: Double) {
         if (!canEdit) return
+        if (isPlaying) pause()
         val before = _editor.value
         val after = before.nudge(semitones, seconds, "n:$semitones:$seconds", SystemClock.uptimeMillis())
         if (after.notes == before.notes) return
@@ -296,7 +350,9 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
     // ---- gestures ---------------------------------------------------------------------------
 
     fun beginGesture() {
-        if (canEdit) _editor.update { it.beginGesture() }
+        if (!canEdit) return
+        if (isPlaying) pause()
+        _editor.update { it.beginGesture() }
     }
 
     fun moveSelection(semitones: Int, seconds: Double) = _editor.update { it.moveSelection(semitones, seconds) }
@@ -351,13 +407,15 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         }
     }
 
+    /** The engine's keys while playing; otherwise the keys held on the keyboard. Plus keys tapped on the screen. */
     private fun publishKeys() {
+        val base: Map<Int, KeyState> = if (engine != null) engineKeys else held.mapValues { KeyState(KeyKind.USER_PRESSED, null, it.value) }
         if (tapped.isEmpty()) {
-            keys = engineKeys
+            keys = base
             return
         }
-        val out = HashMap(engineKeys)
-        for (p in tapped) if (p !in out) out[p] = KeyLit(null)
+        val out = HashMap(base)
+        for (p in tapped) if (p !in out) out[p] = KeyState(KeyKind.USER_PRESSED)
         keys = out
     }
 
@@ -367,7 +425,10 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         if (isPlaying || playJob?.isActive == true) pause() else play()
     }
 
-    /** Plays the notes as they are now (not the saved file) from the playhead. */
+    /**
+     * Plays the notes as they are now (not the saved file) from the playhead, as practice: the app plays
+     * the hand(s) the user does not play; in wait mode the clock holds at each chord of the user's hand.
+     */
     fun play() {
         val s = _ui.value
         val state = _editor.value
@@ -375,15 +436,19 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         val end = state.songEnd
         if (time >= end - 0.01) time = 0.0
         val song = state.toSong()
-        val eng = PracticeEngine(song.notes, UserHands.NONE, waitMode = false)
+        val eng = PracticeEngine(song.notes, s.hands, waitMode = s.waitMode)
         eng.seek(time)
+        for ((p, at) in held) eng.noteOn(p, at)
         engine = eng
         val toKeyboard = midi.state.value.soundToKeyboard
+        val appNotes = song.notes.filter { !s.hands.plays(it.hand) }
         playJob = viewModelScope.launch {
             audioRunning = false
-            if (!toKeyboard) {
+            // without a keyboard output the app's hand sounds on the phone; in wait mode it is silent
+            // (the clock stops and starts), as in the player
+            if (!toKeyboard && !(s.waitMode && eng.canWait) && appNotes.isNotEmpty()) {
                 audio.release()
-                if (audio.load(song, Any())) {
+                if (audio.load(com.fewz.midi.Song(appNotes, song.pedal), Any())) {
                     audioRunning = audio.start(time, 1f)
                     graceUntil = nowSeconds() + 0.4
                     if (!audioRunning) toast(R.string.sound_error, ToastKind.ERROR)
@@ -411,28 +476,76 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         if (was || midi.state.value.connected != null) midi.sendAllNotesOff()
         engine = null
         engineKeys = emptyMap()
+        waitingSince = 0.0
+        waitPill = emptyList()
         publishKeys()
         if (was) _ui.update { it.copy(playing = false) }
     }
 
     /** Once per display frame while the screen is visible. */
     fun onFrame(frameNanos: Long) {
+        val now = nowSeconds()
+        wallNow = now
         val eng = engine ?: return
         if (!_ui.value.playing) return
         val dt = if (lastFrameNanos == 0L) 0.0 else ((frameNanos - lastFrameNanos) / 1e9).coerceIn(0.0, 0.1)
         lastFrameNanos = frameNanos
         val end = _editor.value.songEnd
         var t = ClockMath.advance(time, dt, 1.0, end)
-        if (audioRunning && audio.isPlaying && nowSeconds() > graceUntil) t = ClockMath.reconcile(t, audio.positionSeconds)
-        time = t
+        if (audioRunning && audio.isPlaying && now > graceUntil) t = ClockMath.reconcile(t, audio.positionSeconds)
         val f = eng.update(t)
+        // wait mode: the engine holds the clock at the chord it waits for
+        time = if (f.waiting && f.time < t) f.time else t
         if (midi.state.value.soundToKeyboard) {
             for (n in f.autoOff) midi.noteOff(n.pitch)
             for (n in f.autoOn) midi.noteOn(n.pitch, n.velocity.coerceIn(1, 127))
         }
-        engineKeys = f.keys.filterValues { it.kind == KeyKind.APP_PLAYING }.mapValues { KeyLit(it.value.hand) }
+        engineKeys = f.keys
         publishKeys()
-        if (t >= end - 1e-6) pause()
+        updateWaitPill(f, now)
+        if (!f.waiting && time >= end - 1e-6) pause()
+    }
+
+    private fun updateWaitPill(f: PracticeFrame, now: Double) {
+        if (!f.waiting) {
+            waitingSince = 0.0
+            if (waitPill.isNotEmpty()) waitPill = emptyList()
+            return
+        }
+        if (waitingSince == 0.0) waitingSince = now
+        if (now - waitingSince >= 1.0) {
+            val missing = f.missing.toSet()
+            waitPill = f.pendingChord.filter { it.pitch in missing }.distinctBy { it.pitch }.map { PendingKey(it.pitch, it.hand) }
+        }
+    }
+
+    // ---- practice settings ------------------------------------------------------------------
+
+    /** The hand(s) the user plays; saved as the song's hand choice (the player opens with it too). */
+    fun setHands(hands: UserHands) {
+        val s = _ui.value
+        if (hands == s.hands) return
+        val wasPlaying = s.playing
+        if (wasPlaying) pause()
+        _ui.update { it.copy(hands = hands, waitMode = it.waitMode && hands != UserHands.NONE) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                library.setLastHandChoice(songId, hands.name)
+            } catch (_: LibraryException) {
+            }
+        }
+        if (wasPlaying) play()
+    }
+
+    /** Wait mode needs a keyboard and a hand the user plays; otherwise it stays off. */
+    fun setWaitMode(on: Boolean) {
+        val s = _ui.value
+        val allowed = on && midi.state.value.connected != null && s.hands != UserHands.NONE
+        if (allowed == s.waitMode) return
+        val wasPlaying = s.playing
+        if (wasPlaying) pause()
+        _ui.update { it.copy(waitMode = allowed) }
+        if (wasPlaying) play()
     }
 
     // ---- saving -----------------------------------------------------------------------------

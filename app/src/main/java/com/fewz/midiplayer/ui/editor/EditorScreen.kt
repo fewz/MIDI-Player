@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -70,7 +71,14 @@ import com.fewz.midiplayer.editor.NoteBars
 import com.fewz.midiplayer.ui.common.LandscapeImmersive
 import com.fewz.midiplayer.ui.common.ToastHost
 import com.fewz.midiplayer.ui.common.ToastState
+import com.fewz.midiplayer.MidiPlayerApp
+import com.fewz.midiplayer.practice.KeyKind
+import com.fewz.midiplayer.practice.PracticeLook
+import com.fewz.midiplayer.practice.UserHands
+import com.fewz.midiplayer.roll.flashOf
+import com.fewz.midiplayer.roll.keyPaintOf
 import com.fewz.midiplayer.ui.player.LabelPill
+import com.fewz.midiplayer.ui.player.WaitPill
 import com.fewz.midiplayer.ui.theme.Dimens
 import com.fewz.midiplayer.ui.theme.MidiPlayerTextStyles
 import com.fewz.midiplayer.ui.theme.MidiPlayerTheme
@@ -166,7 +174,21 @@ fun EditorScreen(
             for (n in editorSt.value.notesInWindow(from, to)) block(RollNote(n.id, n.pitch, n.start, n.end, n.hand))
         }
     }
-    val rollStyle = remember { RollStyle(minHeight = NoteBars.minHeightDp) }
+    // while practising, the hand the app plays is dimmed as in the player; paused = full colours for editing
+    val dimFor by rememberUpdatedState(if (ui.playing) ui.hands else UserHands.NONE)
+    val rollStyle = remember {
+        RollStyle(
+            minHeight = NoteBars.minHeightDp,
+            noteAlpha = { PracticeLook.noteAlpha(dimFor, it) },
+            noteFlash = { p ->
+                val k = vm.keys[p]
+                if (k?.kind == KeyKind.EXPECTED_HELD) flashOf(k.pressedAt, vm.wallNow) else 0f
+            },
+        )
+    }
+    val context = LocalContext.current
+    val midi = remember { (context.applicationContext as MidiPlayerApp).container.midi }
+    val devices by midi.state.collectAsStateWithLifecycle()
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelMedium.tabular()
     val rulerWidth = if (config.screenHeightDp >= Dimens.rulerTallScreen.value) Dimens.rulerWidthTall else Dimens.rulerWidth
@@ -174,7 +196,7 @@ fun EditorScreen(
     Box(Modifier.fillMaxSize().background(colors.stage).windowInsetsPadding(WindowInsets.displayCutout)) {
         Column(Modifier.fillMaxSize()) {
             EditorToolbar(
-                vm = vm, ui = ui, m = model, range = vm.range,
+                vm = vm, ui = ui, m = model, range = vm.range, connected = devices.connected != null,
                 onBack = { requestLeave() },
                 onSave = { dialog = if (ui.file == null) EditorDialog.SaveAs(false) else EditorDialog.Overwrite(false) },
                 onSaveAs = { dialog = EditorDialog.SaveAs(false) },
@@ -192,14 +214,11 @@ fun EditorScreen(
                         windowSeconds = { vm.windowSeconds },
                         notes = notes,
                         keyPaint = { p ->
-                            val black = isBlackKey(p)
                             val target = gestureUi.targetKey
-                            val lit = vm.keys[p]
-                            when {
-                                target != null && target.first == p -> KeyPaint(colors.hand(target.second == Hand.RIGHT, black))
-                                lit == null -> null
-                                lit.hand == null -> KeyPaint(colors.userKey(black))
-                                else -> KeyPaint(colors.hand(lit.hand == Hand.RIGHT, black))
+                            if (target != null && target.first == p) {
+                                KeyPaint(colors.hand(target.second == Hand.RIGHT, isBlackKey(p)))
+                            } else {
+                                keyPaintOf(vm.keys[p], p, colors, vm.wallNow)
                             }
                         },
                         style = rollStyle,
@@ -227,6 +246,7 @@ fun EditorScreen(
                         verticalArrangement = Arrangement.spacedBy(Dimens.space2),
                     ) {
                         ToastHost(toast)
+                        if (vm.waitPill.isNotEmpty()) WaitPill(vm.waitPill)
                         if (zoomPill) {
                             LabelPill {
                                 Text(

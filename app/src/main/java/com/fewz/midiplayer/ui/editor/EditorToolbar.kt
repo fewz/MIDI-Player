@@ -85,7 +85,10 @@ import com.fewz.midiplayer.R
 import com.fewz.midiplayer.editor.EditorState
 import com.fewz.midiplayer.roll.PitchRange
 import com.fewz.midiplayer.ui.common.Format
+import com.fewz.midiplayer.practice.UserHands
+import com.fewz.midiplayer.ui.common.HandChip
 import com.fewz.midiplayer.ui.common.Tip
+import com.fewz.midiplayer.ui.common.WaitChip
 import com.fewz.midiplayer.ui.theme.Dimens
 import com.fewz.midiplayer.ui.theme.MidiPlayerAlpha
 import com.fewz.midiplayer.ui.theme.MidiPlayerTextStyles
@@ -132,6 +135,7 @@ fun EditorToolbar(
     ui: EditorUi,
     m: ToolbarModel,
     range: PitchRange,
+    connected: Boolean,
     onBack: () -> Unit,
     onSave: () -> Unit,
     onSaveAs: () -> Unit,
@@ -142,7 +146,8 @@ fun EditorToolbar(
     val narrow = width < 780
     val showSaveText = width >= 880
     val ready = ui.load is EditorLoad.Ready
-    val editable = ready && !ui.playing && !ui.saving && !ui.draftPrompt
+    // edits work while playing too: they pause first
+    val editable = ready && !ui.saving && !ui.draftPrompt
     val hasSel = m.selectionCount > 0
     var moreOpen by remember { mutableStateOf(false) }
     var nudgeOpen by remember { mutableStateOf(false) }
@@ -173,6 +178,14 @@ fun EditorToolbar(
             ToolButton(
                 if (ui.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, playTip,
                 ready && !ui.saving && !ui.draftPrompt && m.noteCount > 0, selected = ui.playing, onClick = vm::togglePlay,
+            )
+            // practice, as in the player: which hand the user plays, and wait mode
+            val practiceUsable = ready && !ui.saving && !ui.draftPrompt && m.noteCount > 0
+            HandChip(ui.hands, enabled = practiceUsable, onHands = vm::setHands, compact = narrow)
+            Spacer(Modifier.width(Dimens.space1))
+            WaitChip(
+                on = ui.waitMode, allowed = practiceUsable && connected && ui.hands != UserHands.NONE,
+                connected = connected, hands = ui.hands, onWait = vm::setWaitMode, compact = narrow,
             )
             Separator()
             ToolButton(

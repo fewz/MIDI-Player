@@ -34,11 +34,13 @@ object Routes {
     const val LIBRARY = "library"
     const val DEVICES = "devices?calibrate={calibrate}"
     const val PLAYER = "player/{songId}?version={version}"
-    const val EDITOR = "editor/{songId}?version={version}"
+    const val EDITOR = "editor/{songId}?version={version}&t={t}"
 
     fun devices(calibrate: Boolean = false) = "devices?calibrate=$calibrate"
     fun player(songId: String, version: String?) = "player/${Uri.encode(songId)}?version=${Uri.encode(version ?: "")}"
-    fun editor(songId: String, version: String?) = "editor/${Uri.encode(songId)}?version=${Uri.encode(version ?: "")}"
+    /** [atSeconds]: where the editor's playhead starts (the player's time when "Edit" was pressed); null = 0:00. */
+    fun editor(songId: String, version: String?, atSeconds: Double? = null) =
+        "editor/${Uri.encode(songId)}?version=${Uri.encode(version ?: "")}&t=${atSeconds?.toString().orEmpty()}"
 }
 
 private val songArgs = listOf(
@@ -84,12 +86,12 @@ fun AppNav() {
                 val v = entry.arguments?.getString("version")?.takeIf { it.isNotEmpty() }
                 PlayerScreen(
                     onBack = { nav.popBackStack() },
-                    onEdit = { nav.navigate(Routes.editor(id, v)) },
+                    onEdit = { at -> nav.navigate(Routes.editor(id, v, at)) },
                     onOpenDevices = { nav.navigate(Routes.devices()) },
                     onRecalibrate = { nav.navigate(Routes.devices(calibrate = true)) },
                 )
             }
-            composable(Routes.EDITOR, arguments = songArgs) { entry ->
+            composable(Routes.EDITOR, arguments = songArgs + navArgument("t") { type = NavType.StringType; defaultValue = "" }) { entry ->
                 val id = entry.arguments?.getString("songId").orEmpty()
                 EditorScreen(
                     onBack = { nav.popBackStack() },

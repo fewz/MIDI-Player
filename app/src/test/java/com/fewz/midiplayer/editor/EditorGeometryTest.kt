@@ -122,6 +122,14 @@ class EditorGeometryTest {
         assertEquals(DragKind.NONE, GestureRules.dragKind(EditorHit.Keyboard, false))
     }
 
+    @Test fun whilePlayingOnlyATouchOnANotePausesAtOnce() {
+        assertTrue(GestureRules.pausesOnTouch(EditorHit.SelectedNote(1)))
+        assertTrue(GestureRules.pausesOnTouch(EditorHit.UnselectedNote(1)))
+        assertFalse(GestureRules.pausesOnTouch(EditorHit.Empty))
+        assertFalse(GestureRules.pausesOnTouch(EditorHit.Keyboard))
+        assertFalse(GestureRules.pausesOnTouch(EditorHit.Handle(1, true)))
+    }
+
     @Test fun whilePlayingEveryDragScrolls() {
         assertEquals(DragKind.SCROLL, GestureRules.dragKind(EditorHit.SelectedNote(1), true))
         assertEquals(DragKind.SCROLL, GestureRules.dragKind(EditorHit.Handle(1, true), true))

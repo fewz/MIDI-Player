@@ -151,6 +151,9 @@ object GestureRules {
     fun longPressBoxes(hit: EditorHit, playing: Boolean): Boolean =
         !playing && (hit is EditorHit.Empty || hit is EditorHit.UnselectedNote)
 
+    /** While playing, a touch on a note pauses first so it can be selected or dragged; empty space keeps playing until a tap or scroll. */
+    fun pausesOnTouch(hit: EditorHit): Boolean = hit is EditorHit.SelectedNote || hit is EditorHit.UnselectedNote
+
     fun tapKind(hit: EditorHit, playing: Boolean): TapKind = when {
         hit is EditorHit.Keyboard -> TapKind.PLAY_KEY
         playing -> TapKind.PAUSE

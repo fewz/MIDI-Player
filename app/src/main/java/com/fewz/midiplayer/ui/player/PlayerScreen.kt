@@ -83,7 +83,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun PlayerScreen(
     onBack: () -> Unit,
-    onEdit: () -> Unit,
+    /** Opens the editor at the given song time (the hit line now). */
+    onEdit: (Double) -> Unit,
     onOpenDevices: () -> Unit,
     onRecalibrate: () -> Unit,
     vm: PlayerViewModel = viewModel(),
@@ -215,7 +216,7 @@ fun PlayerScreen(
                 uiTime = { vm.uiTime },
                 devices = devices,
                 onBack = { vm.pause(); onBack() },
-                onEdit = { vm.pause(); onEdit() },
+                onEdit = { vm.pause(); onEdit(vm.time) },
                 onOpenDevices = { vm.pause(); onOpenDevices() },
                 onTogglePlay = { touchStamp++; vm.togglePlay() },
                 onHands = { vm.setHands(it) },
@@ -252,23 +253,7 @@ fun PlayerScreen(
                     onRecalibrate()
                 }
             })
-            if (vm.waitPill.isNotEmpty()) {
-                LabelPill {
-                    val prefix = stringResource(R.string.press_keys)
-                    Text(
-                        buildAnnotatedString {
-                            append(prefix)
-                            vm.waitPill.forEachIndexed { i, k ->
-                                if (i > 0) append(" · ")
-                                withStyle(SpanStyle(color = if (k.hand == Hand.RIGHT) colors.rightLight else colors.leftLight)) {
-                                    append(Format.noteName(k.pitch))
-                                }
-                            }
-                        },
-                        style = MaterialTheme.typography.labelMedium.tabular(), color = colors.labelText,
-                    )
-                }
-            }
+            if (vm.waitPill.isNotEmpty()) WaitPill(vm.waitPill)
             if (zoomPill) {
                 LabelPill { Text("%.1f s".format(java.util.Locale.US, vm.windowSeconds), style = MaterialTheme.typography.labelMedium.tabular(), color = colors.labelText) }
             }
@@ -303,5 +288,26 @@ fun PlayerScreen(
                 )
             }
         }
+    }
+}
+
+/** "Tekan: E4 · G4": the keys the song waits for, each in its hand's colour. Also used by the editor. */
+@Composable
+fun WaitPill(keys: List<PendingKey>) {
+    val colors = MidiPlayerTheme.colors
+    LabelPill {
+        val prefix = stringResource(R.string.press_keys)
+        Text(
+            buildAnnotatedString {
+                append(prefix)
+                keys.forEachIndexed { i, k ->
+                    if (i > 0) append(" · ")
+                    withStyle(SpanStyle(color = if (k.hand == Hand.RIGHT) colors.rightLight else colors.leftLight)) {
+                        append(Format.noteName(k.pitch))
+                    }
+                }
+            },
+            style = MaterialTheme.typography.labelMedium.tabular(), color = colors.labelText,
+        )
     }
 }

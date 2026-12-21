@@ -29,10 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Piano
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -72,7 +69,10 @@ import com.fewz.midiplayer.midi.DevicesState
 import com.fewz.midiplayer.practice.Speed
 import com.fewz.midiplayer.practice.UserHands
 import com.fewz.midiplayer.ui.common.Format
+import com.fewz.midiplayer.ui.common.HandChip
 import com.fewz.midiplayer.ui.common.Tip
+import com.fewz.midiplayer.ui.common.WaitChip
+import com.fewz.midiplayer.ui.common.practiceChipColors
 import com.fewz.midiplayer.ui.theme.Dimens
 import com.fewz.midiplayer.ui.theme.MidiPlayerAlpha
 import com.fewz.midiplayer.ui.theme.MidiPlayerTheme
@@ -138,51 +138,11 @@ fun PlayerControls(
                 Spacer(Modifier.weight(1f))
 
                 // hand choice
-                Box {
-                    AssistChip(
-                        onClick = { handMenu = true },
-                        enabled = usable,
-                        label = { Text(handLabel(state.hands), maxLines = 1) },
-                        leadingIcon = { HandLeading(state.hands) },
-                        colors = chipColors(),
-                        border = AssistChipDefaults.assistChipBorder(true, borderColor = MaterialTheme.colorScheme.outline),
-                    )
-                    DropdownMenu(handMenu, { handMenu = false }) {
-                        HandItem(UserHands.RIGHT, R.string.hand_menu_right, R.string.hand_sub_right, state.hands) { handMenu = false; onHands(it) }
-                        HandItem(UserHands.LEFT, R.string.hand_menu_left, R.string.hand_sub_left, state.hands) { handMenu = false; onHands(it) }
-                        HandItem(UserHands.BOTH, R.string.hand_menu_both, R.string.hand_sub_both, state.hands) { handMenu = false; onHands(it) }
-                        HandItem(UserHands.NONE, R.string.hand_menu_none, R.string.hand_sub_none, state.hands) { handMenu = false; onHands(it) }
-                    }
-                }
+                HandChip(state.hands, enabled = usable, onHands = onHands, onMenuOpenChange = { handMenu = it })
                 Spacer(Modifier.width(Dimens.space1))
 
                 // wait mode
-                val waitTip = when {
-                    !connected -> stringResource(R.string.wait_need_keyboard)
-                    state.hands == UserHands.NONE -> stringResource(R.string.wait_need_hand)
-                    else -> stringResource(R.string.wait_mode)
-                }
-                Tip(waitTip) {
-                    FilterChip(
-                        selected = state.waitMode,
-                        onClick = { if (waitAllowed) onWait(!state.waitMode) },
-                        label = { Text(stringResource(R.string.wait_mode), maxLines = 1) },
-                        leadingIcon = { Icon(Icons.Outlined.HourglassEmpty, null, Modifier.size(18.dp)) },
-                        modifier = Modifier.alpha(if (waitAllowed) 1f else MidiPlayerAlpha.DISABLED),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color.Transparent,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            labelColor = MaterialTheme.colorScheme.onSurface,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                            iconColor = MaterialTheme.colorScheme.onSurface,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true, selected = state.waitMode,
-                            borderColor = MaterialTheme.colorScheme.outline, selectedBorderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    )
-                }
+                WaitChip(state.waitMode, waitAllowed, connected, state.hands, onWait)
                 Spacer(Modifier.width(Dimens.space1))
 
                 // speed
@@ -334,53 +294,7 @@ fun PlayerControls(
 }
 
 @Composable
-private fun chipColors() = AssistChipDefaults.assistChipColors(
-    containerColor = Color.Transparent,
-    labelColor = MaterialTheme.colorScheme.onSurface,
-    leadingIconContentColor = MaterialTheme.colorScheme.onSurface,
-)
-
-@Composable
-private fun handLabel(h: UserHands) = stringResource(
-    when (h) {
-        UserHands.RIGHT -> R.string.me_right
-        UserHands.LEFT -> R.string.me_left
-        UserHands.BOTH -> R.string.me_both
-        UserHands.NONE -> R.string.listen
-    },
-)
-
-@Composable
-private fun HandLeading(h: UserHands) {
-    val c = MidiPlayerTheme.colors
-    if (h == UserHands.NONE) {
-        Icon(Icons.Outlined.Headphones, null, Modifier.size(18.dp))
-    } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (h == UserHands.LEFT || h == UserHands.BOTH) Swatch(c.leftLight)
-            if (h == UserHands.RIGHT || h == UserHands.BOTH) Swatch(c.rightLight)
-        }
-    }
-}
-
-@Composable
-private fun Swatch(color: Color) {
-    Box(Modifier.size(Dimens.handSwatch).background(color, RoundedCornerShape(Dimens.handSwatchRadius)))
-}
-
-@Composable
-private fun HandItem(value: UserHands, title: Int, sub: Int, selected: UserHands, onPick: (UserHands) -> Unit) {
-    DropdownMenuItem(
-        text = {
-            Column {
-                Text(stringResource(title), style = MaterialTheme.typography.bodyMedium)
-                Text(stringResource(sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        trailingIcon = { if (value == selected) Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) },
-        onClick = { onPick(value) },
-    )
-}
+private fun chipColors() = practiceChipColors()
 
 @Composable
 private fun SpeedPopup(percent: Int, locked: Boolean, onSpeed: (Int) -> Unit) {

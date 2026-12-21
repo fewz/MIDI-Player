@@ -112,8 +112,16 @@ suspend fun AwaitPointerEventScope.editorGesture(c: GestureCtx) {
     val vm = c.vm
     val layout = c.layout() ?: return
     if (vm.ui.value.load !is EditorLoad.Ready) return
-    val playing = vm.isPlaying
-    if (!playing && !vm.canEdit) return
+    if (!vm.canEdit) return
+    var playing = vm.isPlaying
+    // a touch on a note while practising pauses, then the gesture is the same as when paused
+    if (playing && GestureRules.pausesOnTouch(
+            EditorHitTest.hit(down.position.x, down.position.y, RollViewport(layout, vm.time, vm.windowSeconds), vm.editor.value, c.density, handles = false),
+        )
+    ) {
+        vm.pause()
+        playing = false
+    }
     val state0 = vm.editor.value
     val vp0 = RollViewport(layout, vm.time, vm.windowSeconds)
     val hit = EditorHitTest.hit(down.position.x, down.position.y, vp0, state0, c.density, handles = !playing)
