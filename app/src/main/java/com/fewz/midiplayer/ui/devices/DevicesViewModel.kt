@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fewz.midiplayer.MidiPlayerApp
+import com.fewz.midiplayer.data.KeyboardRanges
 import com.fewz.midiplayer.midi.KeyboardDevice
 import com.fewz.midiplayer.midi.MidiController
 import kotlinx.coroutines.Job
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 /** Thin layer between the Devices screen and [MidiController] (which lives as long as the app). */
 class DevicesViewModel(app: Application) : AndroidViewModel(app) {
     val midi: MidiController = (app as MidiPlayerApp).container.midi
+    val ranges: KeyboardRanges = (app as MidiPlayerApp).container.keyboardRanges
     private val prefs = app.getSharedPreferences("devices", Context.MODE_PRIVATE)
     private var testJob: Job? = null
 

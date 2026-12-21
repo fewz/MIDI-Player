@@ -14,14 +14,17 @@ import com.fewz.midiplayer.AppContainer
 import com.fewz.midiplayer.MidiPlayerApp
 import com.fewz.midiplayer.R
 import com.fewz.midiplayer.audio.FallbackPlayer
+import com.fewz.midiplayer.data.KeyboardRange
 import com.fewz.midiplayer.data.LibraryError
 import com.fewz.midiplayer.data.LibraryException
 import com.fewz.midiplayer.midi.MidiEvent
 import com.fewz.midiplayer.practice.ClockMath
+import com.fewz.midiplayer.practice.FoldResult
 import com.fewz.midiplayer.practice.KeyKind
 import com.fewz.midiplayer.practice.KeyState
 import com.fewz.midiplayer.practice.PracticeEngine
 import com.fewz.midiplayer.practice.PracticeFrame
+import com.fewz.midiplayer.practice.RangeFold
 import com.fewz.midiplayer.practice.Speed
 import com.fewz.midiplayer.practice.UserHands
 import com.fewz.midiplayer.roll.PitchRange
@@ -35,6 +38,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -117,11 +123,19 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         private set
 
     // ---- loaded song ----------------------------------------------------------------------
-    var notes: SortedNoteSource = SortedNoteSource(emptyList())
+    /** The notes to draw and practise: a folded copy when a calibrated keyboard is connected. */
+    var notes: SortedNoteSource by mutableStateOf(SortedNoteSource(emptyList()))
         private set
-    var range: PitchRange = PitchRange.EMPTY_SONG
+    var range: PitchRange by mutableStateOf(PitchRange.EMPTY_SONG)
         private set
+
+    /** The song as in the file, and the practice copy (folded into [appliedRange]). */
+    private var original: Song = Song(emptyList())
     private var song: Song = Song(emptyList())
+
+    /** The keyboard range the practice copy was built for; null = the real notes. */
+    private var appliedRange: PitchRange? = null
+    private var outOfRangeShown = false
     private var engine: PracticeEngine? = null
     private var duration = 0.0
 
@@ -146,11 +160,23 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
             midi.input.collect { e ->
                 val eng = engine ?: return@collect
                 when (e) {
-                    is MidiEvent.NoteOn -> eng.noteOn(e.pitch, nowSeconds())
+                    is MidiEvent.NoteOn -> {
+                        eng.noteOn(e.pitch, nowSeconds())
+                        warnOutOfRange(e.pitch)
+                    }
                     is MidiEvent.NoteOff -> eng.noteOff(e.pitch, nowSeconds())
                     is MidiEvent.AllNotesOff -> eng.releaseAllKeys()
                 }
             }
+        }
+        // keyboard connected / disconnected / (re)calibrated: rebuild the practice copy
+        viewModelScope.launch {
+            combine(
+                midi.state.map { it.connected?.takeIf { c -> c.hasInput }?.name }.distinctUntilChanged(),
+                container.keyboardRanges.entries,
+            ) { _, _ -> currentKeyboardRange() }
+                .distinctUntilChanged()
+                .collect { rebuildForRange() }
         }
         viewModelScope.launch {
             midi.lost.collect {
@@ -180,14 +206,13 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
                         ?: throw LibraryException(LibraryError.NOT_FOUND, getApplication<Application>().getString(R.string.err_file_missing))
                     e to (if (version == null) library.loadOriginal(songId) else library.loadVersion(songId, version))
                 }
-                song = loaded
-                notes = SortedNoteSource(loaded.notes)
-                range = PitchRange.fit(loaded.notes)
+                original = loaded
+                val folded = buildPractice(currentKeyboardRange())
                 duration = loaded.notes.maxOfOrNull { it.end } ?: 0.0
                 val connected = midi.state.value.connected != null
                 val remembered = entry.lastHandChoice?.let { c -> UserHands.entries.firstOrNull { it.name == c } }
                 val hands = if (connected) remembered ?: UserHands.BOTH else UserHands.NONE
-                engine = PracticeEngine(loaded.notes, hands, waitMode = false)
+                engine = PracticeEngine(song.notes, hands, waitMode = false)
                 time = 0.0; uiTime = 0.0
                 _state.update {
                     it.copy(
@@ -195,6 +220,7 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
                         noteCount = loaded.notes.size, hands = hands, waitMode = false, playing = false, atEnd = false,
                     )
                 }
+                toastFolded(folded)
             } catch (e: LibraryException) {
                 _state.update { it.copy(load = PlayerLoad.Error(e.message ?: "", e.error == LibraryError.NOT_FOUND && version != null)) }
             } catch (e: Exception) {
@@ -202,6 +228,59 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
                 _state.update { it.copy(load = PlayerLoad.Error(msg, false)) }
             }
         }
+    }
+
+    // ---- keyboard range (octave folding) --------------------------------------------------
+
+    /** The calibrated range of the connected keyboard, or null (none, skipped, not calibrated, output only). */
+    private fun currentKeyboardRange(): PitchRange? {
+        val c = midi.state.value.connected?.takeIf { it.hasInput } ?: return null
+        return (container.keyboardRanges.get(c.name) as? KeyboardRange.Calibrated)?.range
+    }
+
+    /** Builds [song], [notes] and [range] for [kb] (null = the real notes) from [original]. */
+    private fun buildPractice(kb: PitchRange?): FoldResult {
+        val folded = if (kb != null) RangeFold.fold(original.notes, kb) else FoldResult(original.notes, 0)
+        song = original.copy(notes = folded.notes)
+        notes = SortedNoteSource(song.notes)
+        range = if (kb != null) RangeFold.rollRange(song.notes, kb) else PitchRange.fit(song.notes)
+        appliedRange = kb
+        outOfRangeShown = false
+        return folded
+    }
+
+    /** The keyboard or its range changed: pause, then swap the notes (never under a running clock). */
+    private fun rebuildForRange() {
+        if (_state.value.load !is PlayerLoad.Ready) return
+        val kb = currentKeyboardRange()
+        if (kb == appliedRange) return
+        pause()
+        audio.release()
+        val folded = buildPractice(kb)
+        val s = _state.value
+        engine = PracticeEngine(song.notes, s.hands, s.waitMode).also { it.seek(time) }
+        keys = emptyMap()
+        waitPill = emptyList()
+        toastFolded(folded)
+    }
+
+    private fun toastFolded(folded: FoldResult) {
+        val kb = appliedRange ?: return
+        if (folded.movedCount > 0) toast(R.string.kb_fold_toast, ToastKind.OK, folded.movedCount, kb.hi - kb.lo + 1)
+    }
+
+    /** A key outside the calibrated range: once per load, a hint with a way to recalibrate. */
+    private fun warnOutOfRange(pitch: Int) {
+        val r = appliedRange ?: return
+        if (pitch in r || outOfRangeShown) return
+        outOfRangeShown = true
+        val app = getApplication<Application>()
+        toasts.trySend(
+            ToastMessage(
+                app.getString(R.string.kb_out_of_range), ToastKind.WARN,
+                actionLabel = app.getString(R.string.kb_recalibrate), actionId = ACTION_RECALIBRATE,
+            ),
+        )
     }
 
     // ---- the frame loop -------------------------------------------------------------------
@@ -420,6 +499,9 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
     companion object {
         /** Spec 2.2 / 3.5: "up = forward". Flip if dragging the notes feels backwards on the phone. */
         const val SCRUB_UP_IS_FORWARD = true
+
+        /** Id of the toast action that opens the calibration dialog. */
+        const val ACTION_RECALIBRATE = "recalibrate"
     }
 }
 

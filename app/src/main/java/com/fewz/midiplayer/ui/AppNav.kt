@@ -32,10 +32,11 @@ import com.fewz.midiplayer.ui.player.PlayerScreen
 
 object Routes {
     const val LIBRARY = "library"
-    const val DEVICES = "devices"
+    const val DEVICES = "devices?calibrate={calibrate}"
     const val PLAYER = "player/{songId}?version={version}"
     const val EDITOR = "editor/{songId}?version={version}"
 
+    fun devices(calibrate: Boolean = false) = "devices?calibrate=$calibrate"
     fun player(songId: String, version: String?) = "player/${Uri.encode(songId)}?version=${Uri.encode(version ?: "")}"
     fun editor(songId: String, version: String?) = "editor/${Uri.encode(songId)}?version=${Uri.encode(version ?: "")}"
 }
@@ -75,7 +76,7 @@ fun AppNav() {
                     devices = devices,
                     onPlay = { id, v -> nav.navigate(Routes.player(id, v)) },
                     onEdit = { id, v -> nav.navigate(Routes.editor(id, v)) },
-                    onOpenDevices = { nav.navigate(Routes.DEVICES) },
+                    onOpenDevices = { nav.navigate(Routes.devices()) },
                 )
             }
             composable(Routes.PLAYER, arguments = songArgs) { entry ->
@@ -84,7 +85,8 @@ fun AppNav() {
                 PlayerScreen(
                     onBack = { nav.popBackStack() },
                     onEdit = { nav.navigate(Routes.editor(id, v)) },
-                    onOpenDevices = { nav.navigate(Routes.DEVICES) },
+                    onOpenDevices = { nav.navigate(Routes.devices()) },
+                    onRecalibrate = { nav.navigate(Routes.devices(calibrate = true)) },
                 )
             }
             composable(Routes.EDITOR, arguments = songArgs) { entry ->
@@ -94,7 +96,15 @@ fun AppNav() {
                     onOpenOriginal = { nav.navigate(Routes.editor(id, null)) { popUpTo(Routes.EDITOR) { inclusive = true } } },
                 )
             }
-            composable(Routes.DEVICES) { DevicesScreen(onBack = { nav.popBackStack() }) }
+            composable(
+                Routes.DEVICES,
+                arguments = listOf(navArgument("calibrate") { type = NavType.BoolType; defaultValue = false }),
+            ) { entry ->
+                DevicesScreen(
+                    onBack = { nav.popBackStack() },
+                    openCalibration = entry.arguments?.getBoolean("calibrate") == true,
+                )
+            }
         }
         ToastHost(toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
     }

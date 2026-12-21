@@ -83,6 +83,14 @@ object Dimens {
     val sectionHeaderBottom = 8.dp
     val scanBarHeight = 2.dp
 
+    // ---- Keyboard range (docs/design/keyboard-range.md) ----
+    val calStripHeight = 28.dp        // 88-key overview strip in the calibration dialog
+    val calStepRowHeight = 40.dp      // "1 Tuts paling kiri ... C2" rows
+    val calStepBadge = 24.dp          // numbered circle / check at the start of a step row
+    val calWarnIcon = 18.dp           // warning / error icon before the result notes
+    val toastActionPaddingV = 4.dp    // toast with an action button: vertical padding
+    val toastActionPaddingEnd = 8.dp  // toast with an action button: padding after the button
+
     // ---- Keyboard ----
     val keyboardMinHeight = 56.dp
     val keyboardMaxHeight = 110.dp

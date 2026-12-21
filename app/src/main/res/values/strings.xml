@@ -188,4 +188,25 @@
     <string name="devices_scanning">Mencari keyboard Bluetooth…</string>
     <string name="devices_none_found">Tidak ada keyboard ditemukan. Pastikan keyboard menyala dan mode Bluetooth MIDI aktif.</string>
     <string name="devices_lost">Keyboard terputus.</string>
+
+    <!-- keyboard range: calibration + octave folding -->
+    <string name="kb_cal_title">Kalibrasi keyboard</string>
+    <string name="kb_cal_step1">Tekan tuts paling kiri (nada terendah) di keyboard.</string>
+    <string name="kb_cal_step2">Sekarang tekan tuts paling kanan (nada tertinggi).</string>
+    <string name="kb_cal_lowest">Tuts paling kiri</string>
+    <string name="kb_cal_highest">Tuts paling kanan</string>
+    <string name="kb_cal_waiting">menunggu…</string>
+    <string name="kb_cal_octave_hint">Pastikan tombol Octave / Transpose di keyboard dalam posisi normal.</string>
+    <string name="kb_cal_skip">Lewati</string>
+    <string name="kb_cal_retry">Ulangi</string>
+    <string name="kb_range">%1$s – %2$s · %3$d tuts</string>
+    <string name="kb_cal_result_body">Nada di luar rentang ini akan dipindah oktaf saat latihan.</string>
+    <string name="kb_cal_unusual">Ukuran tidak umum — yakin? Biasanya 49, 61, 76 atau 88 tuts. Mungkin tuts di sebelahnya yang tertekan.</string>
+    <string name="kb_cal_too_few">Terlalu sedikit. Minimal 13 tuts (satu oktaf). Tekan tuts paling kiri lalu tuts paling kanan di keyboard.</string>
+    <string name="kb_range_row">Rentang: %s</string>
+    <string name="kb_range_none">Rentang belum dikalibrasi</string>
+    <string name="kb_calibrate">Kalibrasi</string>
+    <string name="kb_recalibrate">Kalibrasi ulang</string>
+    <string name="kb_fold_toast">%1$d nada dipindah oktaf agar muat di keyboard %2$d tuts</string>
+    <string name="kb_out_of_range">Tuts di luar rentang keyboard (tombol Octave ditekan?)</string>
 </resources>

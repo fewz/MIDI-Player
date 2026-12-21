@@ -1,7 +1,9 @@
 package com.fewz.midiplayer
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
+import com.fewz.midiplayer.data.KeyboardRanges
 import com.fewz.midiplayer.data.Library
 import com.fewz.midiplayer.midi.MidiController
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +14,9 @@ import java.io.File
 class AppContainer(app: Application) {
     val library = Library(File(app.filesDir, "library"))
     val midi = MidiController(app)
+
+    /** The calibrated key range per keyboard (by name). */
+    val keyboardRanges = KeyboardRanges(app.getSharedPreferences("keyboards", Context.MODE_PRIVATE))
 
     /** Files from "Open with" / share; the Library screen takes them and imports them. */
     val importInbox = MutableStateFlow<List<Uri>>(emptyList())

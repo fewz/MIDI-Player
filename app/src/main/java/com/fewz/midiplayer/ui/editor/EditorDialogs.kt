@@ -46,33 +46,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.fewz.midiplayer.R
 import com.fewz.midiplayer.editor.VersionNameRules
+import com.fewz.midiplayer.ui.common.DialogFrame
 import com.fewz.midiplayer.ui.theme.Dimens
-
-/** The look of the editor's dialogs (spec 1.5): panel, 1 dp border, radius 12, max 420 dp; [top] puts it at the top (soft keyboard). */
-@Composable
-private fun DialogFrame(
-    onDismiss: () -> Unit,
-    top: Boolean = false,
-    dismissible: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible, usePlatformDefaultWidth = false),
-    ) {
-        if (top) {
-            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-            SideEffect { window?.setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL) }
-        }
-        Surface(
-            Modifier.padding(Dimens.dialogScreenMargin).widthIn(max = Dimens.dialogMaxWidth).fillMaxWidth(),
-            shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(Dimens.border, MaterialTheme.colorScheme.outline), shadowElevation = Dimens.shadowElevation,
-        ) {
-            Column(Modifier.padding(Dimens.errorCardPadding), content = content)
-        }
-    }
-}
 
 /**
  * "Simpan sebagai versi baru": name field with live validation. [onSave] gets the name and a callback for

@@ -2,6 +2,12 @@ package com.fewz.midiplayer.ui.common
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
@@ -22,11 +28,20 @@ import com.fewz.midiplayer.ui.theme.Dimens
 import com.fewz.midiplayer.ui.theme.MidiPlayerAlpha
 import com.fewz.midiplayer.ui.theme.MidiPlayerTheme
 
-enum class ToastKind { OK, ERROR }
+enum class ToastKind { OK, WARN, ERROR }
 
-data class ToastMessage(val text: String, val kind: ToastKind = ToastKind.OK)
+/**
+ * [actionLabel] + [actionId] add a button; the screen maps the id to what it does (a view model must not
+ * hold navigation lambdas).
+ */
+data class ToastMessage(
+    val text: String,
+    val kind: ToastKind = ToastKind.OK,
+    val actionLabel: String? = null,
+    val actionId: String? = null,
+)
 
-/** One toast at a time; a new one replaces the old (spec 2.5). OK stays 2.5 s, errors 5 s. */
+/** One toast at a time; a new one replaces the old (spec 2.5). OK stays 2.5 s, WARN and errors 5 s, with an action 8 s. */
 @Stable
 class ToastState {
     private var counter = 0L
@@ -46,14 +61,25 @@ class ToastState {
 }
 
 @Composable
-fun ToastHost(state: ToastState, modifier: Modifier = Modifier) {
+fun ToastHost(state: ToastState, modifier: Modifier = Modifier, onAction: (String) -> Unit = {}) {
     val cur = state.current ?: return
+    val msg = cur.second
+    val hasAction = msg.actionLabel != null && msg.actionId != null
     LaunchedEffect(cur.first) {
-        kotlinx.coroutines.delay(if (cur.second.kind == ToastKind.ERROR) 5000 else 2500)
+        kotlinx.coroutines.delay(
+            when {
+                hasAction -> 8000
+                msg.kind == ToastKind.OK -> 2500
+                else -> 5000
+            },
+        )
         if (state.current?.first == cur.first) state.dismiss()
     }
-    val msg = cur.second
-    val border = if (msg.kind == ToastKind.OK) MidiPlayerTheme.colors.ok else MaterialTheme.colorScheme.error
+    val border = when (msg.kind) {
+        ToastKind.OK -> MidiPlayerTheme.colors.ok
+        ToastKind.WARN -> MaterialTheme.colorScheme.tertiary
+        ToastKind.ERROR -> MaterialTheme.colorScheme.error
+    }
     Surface(
         modifier = modifier
             .widthIn(max = 560.dp)
@@ -62,12 +88,30 @@ fun ToastHost(state: ToastState, modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(Dimens.border, border),
     ) {
-        Row(Modifier.padding(horizontal = Dimens.toastPaddingH, vertical = Dimens.toastPaddingV)) {
+        val padding = if (hasAction) {
+            PaddingValues(start = Dimens.toastPaddingH, end = Dimens.toastActionPaddingEnd, top = Dimens.toastActionPaddingV, bottom = Dimens.toastActionPaddingV)
+        } else {
+            PaddingValues(horizontal = Dimens.toastPaddingH, vertical = Dimens.toastPaddingV)
+        }
+        Row(Modifier.padding(padding), verticalAlignment = if (hasAction) Alignment.CenterVertically else Alignment.Top) {
             Text(
                 if (msg.kind == ToastKind.OK) "\u2713 " else "! ",
                 color = border, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium,
             )
-            Text(msg.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                msg.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
+                modifier = if (hasAction) Modifier.weight(1f, fill = false) else Modifier,
+            )
+            if (hasAction) {
+                Spacer(Modifier.width(Dimens.space3))
+                TextButton(
+                    onClick = {
+                        onAction(msg.actionId!!)
+                        state.dismiss()
+                    },
+                    modifier = Modifier.heightIn(min = Dimens.toolButton),
+                ) { Text(msg.actionLabel!!, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+            }
         }
     }
 }

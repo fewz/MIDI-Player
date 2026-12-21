@@ -131,6 +131,7 @@ object MidiPlayerAlpha {
     const val SCRIM = 0.55f              // dialog scrim (black)
     const val PROGRESS_LINE = 0.70f      // 2 dp progress line when the player controls are hidden
     const val SHADOW = 0.40f             // menu/dialog/toast shadow (black)
+    const val OUT_OF_RANGE = 0.25f       // keys outside the calibrated range in the calibration strip
 }
 
 val DarkMidiPlayerColors = MidiPlayerColors(

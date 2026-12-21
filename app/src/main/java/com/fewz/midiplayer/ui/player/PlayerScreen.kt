@@ -85,6 +85,7 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onOpenDevices: () -> Unit,
+    onRecalibrate: () -> Unit,
     vm: PlayerViewModel = viewModel(),
 ) {
     LandscapeImmersive()
@@ -239,7 +240,12 @@ fun PlayerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Dimens.space2),
         ) {
-            ToastHost(toast)
+            ToastHost(toast, onAction = { id ->
+                if (id == PlayerViewModel.ACTION_RECALIBRATE) {
+                    vm.pause()
+                    onRecalibrate()
+                }
+            })
             if (vm.waitPill.isNotEmpty()) {
                 LabelPill {
                     val prefix = stringResource(R.string.press_keys)

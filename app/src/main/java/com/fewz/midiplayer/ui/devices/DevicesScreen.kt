@@ -50,6 +50,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -68,22 +71,26 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fewz.midiplayer.R
+import com.fewz.midiplayer.data.KeyboardRange
 import com.fewz.midiplayer.midi.BlePermissions
 import com.fewz.midiplayer.midi.BleReadiness
 import com.fewz.midiplayer.midi.DevicesState
 import com.fewz.midiplayer.midi.KeyboardDevice
 import com.fewz.midiplayer.midi.Signal
 import com.fewz.midiplayer.midi.Transport
+import com.fewz.midiplayer.ui.common.Format
 import com.fewz.midiplayer.ui.theme.Dimens
 import com.fewz.midiplayer.ui.theme.MidiPlayerTheme
+import com.fewz.midiplayer.ui.theme.tabular
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DevicesScreen(onBack: () -> Unit, vm: DevicesViewModel = viewModel()) {
+fun DevicesScreen(onBack: () -> Unit, openCalibration: Boolean = false, vm: DevicesViewModel = viewModel()) {
     val midi = vm.midi
     val state by midi.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
+    var lastCalName by remember { mutableStateOf<String?>(null) }
 
     fun requiredPermissions() = BlePermissions.required(Build.VERSION.SDK_INT)
 
@@ -101,6 +108,29 @@ fun DevicesScreen(onBack: () -> Unit, vm: DevicesViewModel = viewModel()) {
             bluetoothOn = midi.isBluetoothOn(),
             locationOn = midi.isLocationOn(),
         )
+    }
+
+    // ---- calibration dialog (docs/design/keyboard-range.md 1.1) ----
+    val ranges by vm.ranges.entries.collectAsStateWithLifecycle()
+    // null = closed, false = manual (Batal), true = automatic (Lewati)
+    var dialogAuto by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var manualConsumed by rememberSaveable { mutableStateOf(false) }
+    val kb = state.connected?.takeIf { it.hasInput }
+    LaunchedEffect(kb?.name) {
+        val name = kb?.name
+        if (name == null) {
+            // keyboard gone: close, and let the auto dialog come back if it reconnects
+            if (dialogAuto != null) {
+                dialogAuto = null
+                lastCalName?.let { vm.ranges.unmarkPrompted(it) }
+            }
+        } else if (openCalibration && !manualConsumed) {
+            manualConsumed = true
+            dialogAuto = false
+        } else if (vm.ranges.get(name) == null && vm.ranges.markPrompted(name)) {
+            dialogAuto = true
+        }
+        lastCalName = name
     }
 
     // tick makes this recompute after a permission dialog, a settings round trip, or on resume
@@ -148,7 +178,11 @@ fun DevicesScreen(onBack: () -> Unit, vm: DevicesViewModel = viewModel()) {
             LazyColumn(Modifier.widthIn(max = Dimens.devicesMaxWidth).fillMaxSize().padding(horizontal = Dimens.space4)) {
                 state.connected?.let { c ->
                     item {
-                        StatusCard(c, state, onSendSound = midi::setSendSound, onTest = vm::testSound, onDisconnect = midi::disconnect)
+                        StatusCard(
+                            c, state, ranges[c.name],
+                            onCalibrate = { dialogAuto = false },
+                            onSendSound = midi::setSendSound, onTest = vm::testSound, onDisconnect = midi::disconnect,
+                        )
                     }
                 }
                 item {
@@ -220,6 +254,19 @@ fun DevicesScreen(onBack: () -> Unit, vm: DevicesViewModel = viewModel()) {
             }
         }
     }
+
+    val auto = dialogAuto
+    if (auto != null && kb != null) CalibrationHost(auto, kb, vm) { dialogAuto = null }
+}
+
+@Composable
+private fun CalibrationHost(auto: Boolean, kb: KeyboardDevice, vm: DevicesViewModel, onClose: () -> Unit) {
+    CalibrationDialog(
+        deviceName = kb.name, auto = auto, input = vm.midi.input,
+        onSave = { lo, hi -> vm.ranges.saveRange(kb.name, lo, hi); onClose() },
+        onSkip = { vm.ranges.skip(kb.name); onClose() },
+        onDismiss = onClose,
+    )
 }
 
 @Composable
@@ -241,7 +288,7 @@ private fun NoMidi() {
 
 @Composable
 private fun StatusCard(
-    c: KeyboardDevice, state: DevicesState,
+    c: KeyboardDevice, state: DevicesState, range: KeyboardRange?, onCalibrate: () -> Unit,
     onSendSound: (Boolean) -> Unit, onTest: () -> Unit, onDisconnect: () -> Unit,
 ) {
     Surface(
@@ -261,6 +308,26 @@ private fun StatusCard(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = Dimens.space4),
             )
+            if (c.hasInput) {
+                val calibrated = range as? KeyboardRange.Calibrated
+                Row(Modifier.fillMaxWidth().heightIn(min = Dimens.touchMin), verticalAlignment = Alignment.CenterVertically) {
+                    if (calibrated != null) {
+                        val r = calibrated.range
+                        Text(
+                            stringResource(R.string.kb_range_row, stringResource(R.string.kb_range, Format.noteName(r.lo), Format.noteName(r.hi), calibrated.keyCount)),
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.tabular(), maxLines = 2,
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.kb_range_none), Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+                        )
+                    }
+                    TextButton(onClick = onCalibrate) {
+                        Text(stringResource(if (calibrated != null) R.string.kb_recalibrate else R.string.kb_calibrate), maxLines = 1)
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().heightIn(min = Dimens.touchMin), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.devices_send_sound), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 Switch(checked = state.sendSound && c.hasOutput, onCheckedChange = onSendSound, enabled = c.hasOutput)
