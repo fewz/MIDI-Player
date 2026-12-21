@@ -447,9 +447,14 @@ class EditorViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         _ui.update { it.copy(saving = true) }
         viewModelScope.launch {
             val song = snapshot().toSong()
+            val base = _ui.value.file
             try {
                 val stored = withContext(Dispatchers.IO) {
-                    library.saveAs(songId, name, song).also { removeDraft() }
+                    library.saveAs(songId, name, song).also {
+                        removeDraft()
+                        // the new version starts with the checkpoints of the file it was made from
+                        try { library.copyCheckpoints(songId, base, it) } catch (_: LibraryException) {}
+                    }
                 }
                 _editor.update { it.markSaved() }
                 _ui.update {

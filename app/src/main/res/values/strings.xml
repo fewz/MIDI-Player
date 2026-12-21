@@ -209,4 +209,19 @@
     <string name="kb_recalibrate">Kalibrasi ulang</string>
     <string name="kb_fold_toast">%1$d nada dipindah oktaf agar muat di keyboard %2$d tuts</string>
     <string name="kb_out_of_range">Tuts di luar rentang keyboard (tombol Octave ditekan?)</string>
+    <!-- checkpoints and loop -->
+    <string name="cp_add">Tambah checkpoint</string>
+    <string name="cp_added">Checkpoint %1$d · %2$s</string>
+    <string name="cp_too_close">Checkpoint sudah ada di sini</string>
+    <string name="cp_full">Checkpoint sudah penuh (maks. %1$d)</string>
+    <string name="cp_removed">Checkpoint dihapus</string>
+    <string name="cp_cleared">Semua checkpoint dihapus</string>
+    <string name="cp_clear_all">Hapus semua</string>
+    <string name="cp_menu">Checkpoint</string>
+    <string name="cp_jump">Ke checkpoint %1$d</string>
+    <string name="cp_delete">Hapus checkpoint %1$d</string>
+    <string name="cp_save_error">Checkpoint gagal disimpan: %1$s</string>
+    <string name="loop">Loop</string>
+    <string name="loop_need_cp">Tambah checkpoint dulu</string>
+    <string name="loop_on">Loop: %1$s – %2$s</string>
 </resources>

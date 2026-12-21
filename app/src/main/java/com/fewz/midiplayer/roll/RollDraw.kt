@@ -19,6 +19,8 @@ import kotlin.math.min
 class RollStyle(
     val noteAlpha: (Hand) -> Float = { 1f },
     val noteFlash: (pitch: Int) -> Float = { 0f },
+    /** Notes starting before this time are not drawn (the player's silent lead-in before a checkpoint). */
+    val hideBefore: () -> Double = { Double.NEGATIVE_INFINITY },
     /** Minimum bar height including the 1 dp gap above it; null = the player's 3 dp. */
     val minHeight: Dp? = null,
 )
@@ -52,9 +54,10 @@ fun DrawScope.drawNotes(vp: RollViewport, source: RollNoteSource, colors: MidiPl
     val minH = (style.minHeight ?: Dimens.noteMinHeight).toPx()
     val padMin = Dimens.notePadMin.toPx()
     val cornerMax = Dimens.noteCornerMax.toPx()
+    val cut = style.hideBefore() - 1e-6
     for (black in booleanArrayOf(false, true)) {
         source.forEachInWindow(vp.fromTime, vp.toTime) { n ->
-            if (isBlackKey(n.pitch) != black || !layout.keys.has(n.pitch)) return@forEachInWindow
+            if (isBlackKey(n.pitch) != black || !layout.keys.has(n.pitch) || n.start < cut) return@forEachInWindow
             val kx = layout.keys.x(n.pitch)
             val kw = layout.keys.keyWidth(n.pitch)
             val bottom = min(layout.fallHeight, vp.yOfTime(n.start))

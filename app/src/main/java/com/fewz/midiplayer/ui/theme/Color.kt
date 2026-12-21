@@ -91,6 +91,9 @@ data class MidiPlayerColors(
     val pasteFlash: Color,
     // Status
     val dirty: Color,
+    /** Checkpoint markers on the seek bar, the loop section (docs/design/checkpoints.md). */
+    val checkpoint: Color,
+    val onCheckpoint: Color,
     val ok: Color,
     // Label look (drag label, zoom pill, "Tekan:" pill)
     val labelBg: Color,
@@ -132,6 +135,7 @@ object MidiPlayerAlpha {
     const val PROGRESS_LINE = 0.70f      // 2 dp progress line when the player controls are hidden
     const val SHADOW = 0.40f             // menu/dialog/toast shadow (black)
     const val OUT_OF_RANGE = 0.25f       // keys outside the calibrated range in the calibration strip
+    const val LOOP_SECTION = 0.35f       // checkpoint colour over the seek-bar track of the loop section
 }
 
 val DarkMidiPlayerColors = MidiPlayerColors(
@@ -167,6 +171,8 @@ val DarkMidiPlayerColors = MidiPlayerColors(
     handleStroke = Stage,
     pasteFlash = Color.White,
     dirty = Dirty,
+    checkpoint = Dirty,
+    onCheckpoint = OnDirty,
     ok = Ok,
     labelBg = Panel,
     labelBorder = Line,

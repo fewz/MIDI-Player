@@ -330,4 +330,26 @@ class PracticeEngineTest {
         assertFalse(f.waiting)
         assertTrue(f.keys.isEmpty())
     }
+
+    // ---- silent lead-in (checkpoints) ----
+
+    @Test fun quietLeadInIgnoresNotesBeforeTheCheckpoint() {
+        // checkpoint at 2.0, lead-in from 0.5: C4 (1.0) and the left C3 (0.0) must stay silent and unlit
+        val e = engine(UserHands.RIGHT, wait = true)
+        e.seek(0.5, quietBefore = 2.0)
+        val f1 = e.update(1.2)
+        assertTrue(f1.autoOn.isEmpty())
+        assertFalse(f1.waiting) // does not wait for C4 at 1.0
+        assertNull(f1.keys[60])
+        val f2 = e.update(2.0)
+        assertTrue(f2.waiting) // waits for E4 at the checkpoint
+        assertEquals(listOf(64), f2.missing)
+    }
+
+    @Test fun plainSeekEndsTheQuietLeadIn() {
+        val e = engine(UserHands.RIGHT)
+        e.seek(0.5, quietBefore = 2.0)
+        e.seek(0.0)
+        assertEquals(listOf(48), e.update(0.0).autoOn.map { it.pitch })
+    }
 }

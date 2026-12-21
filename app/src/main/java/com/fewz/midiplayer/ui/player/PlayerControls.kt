@@ -1,6 +1,18 @@
 package com.fewz.midiplayer.ui.player
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.OutlinedFlag
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import com.fewz.midiplayer.practice.Checkpoints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,6 +95,11 @@ fun PlayerControls(
     onScrubStart: () -> Unit,
     onScrub: (Double) -> Unit,
     onScrubEnd: () -> Unit,
+    onAddCheckpoint: () -> Unit,
+    onJumpCheckpoint: (Int) -> Unit,
+    onRemoveCheckpoint: (Int) -> Unit,
+    onClearCheckpoints: () -> Unit,
+    onLoop: (Boolean) -> Unit,
     onMenuOpenChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -92,7 +109,9 @@ fun PlayerControls(
     val narrow = LocalConfiguration.current.screenWidthDp < 760
     var handMenu by remember { mutableStateOf(false) }
     var speedMenu by remember { mutableStateOf(false) }
-    LaunchedEffect(handMenu, speedMenu) { onMenuOpenChange(handMenu || speedMenu) }
+    var cpMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(handMenu, speedMenu, cpMenu) { onMenuOpenChange(handMenu || speedMenu || cpMenu) }
+    LaunchedEffect(state.checkpoints.isEmpty()) { if (state.checkpoints.isEmpty()) cpMenu = false }
 
     val connected = devices.connected != null
     val waitAllowed = usable && connected && state.hands != UserHands.NONE
@@ -227,8 +246,13 @@ fun PlayerControls(
                     Format.time(uiTime()), style = MaterialTheme.typography.labelMedium.tabular(),
                     color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.widthIn(min = 36.dp),
                 )
+                val canAdd = usable && state.checkpoints.size < Checkpoints.MAX_COUNT
+                Tip(stringResource(R.string.cp_add)) {
+                    IconButton(onClick = onAddCheckpoint, enabled = canAdd) { Icon(Icons.Outlined.OutlinedFlag, stringResource(R.string.cp_add)) }
+                }
                 var dragging by remember { mutableStateOf(false) }
                 val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                Box(Modifier.weight(1f).padding(horizontal = Dimens.space2)) {
                 Slider(
                     value = uiTime().toFloat().coerceIn(0f, state.duration.toFloat().coerceAtLeast(0.001f)),
                     onValueChange = {
@@ -245,12 +269,65 @@ fun PlayerControls(
                         inactiveTrackColor = MaterialTheme.colorScheme.outline,
                     ),
                     thumb = { SliderDefaults.Thumb(interaction, thumbSize = DpSize(16.dp, 16.dp), enabled = usable) },
-                    modifier = Modifier.weight(1f).padding(horizontal = Dimens.space2),
+                    modifier = Modifier.fillMaxWidth().align(Alignment.Center),
                 )
+                if (usable) {
+                    CheckpointMarkers(
+                        checkpoints = state.checkpoints, duration = state.duration,
+                        loopFrom = if (state.loop) state.loopFrom else null,
+                        onJump = onJumpCheckpoint, onGroup = { cpMenu = true },
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+                }
                 Text(
                     Format.time(state.duration), style = MaterialTheme.typography.labelMedium.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 36.dp),
                 )
+                if (state.checkpoints.isNotEmpty()) {
+                    Spacer(Modifier.width(Dimens.space1))
+                    Box {
+                        AssistChip(
+                            onClick = { cpMenu = true },
+                            enabled = usable,
+                            label = { Text("${state.checkpoints.size}", style = MaterialTheme.typography.labelMedium.tabular()) },
+                            leadingIcon = { Icon(Icons.Outlined.Flag, stringResource(R.string.cp_menu), Modifier.size(18.dp), tint = colors.checkpoint) },
+                            colors = chipColors(),
+                            border = AssistChipDefaults.assistChipBorder(true, borderColor = MaterialTheme.colorScheme.outline),
+                        )
+                        DropdownMenu(cpMenu, { cpMenu = false }, modifier = Modifier.width(Dimens.checkpointMenuWidth)) {
+                            CheckpointMenu(
+                                state.checkpoints,
+                                onJump = { cpMenu = false; onJumpCheckpoint(it) },
+                                onRemove = onRemoveCheckpoint,
+                                onClear = { cpMenu = false; onClearCheckpoints() },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(Dimens.space1))
+                val loopAllowed = usable && state.checkpoints.isNotEmpty()
+                Tip(stringResource(if (loopAllowed) R.string.loop else R.string.loop_need_cp)) {
+                    FilterChip(
+                        selected = state.loop,
+                        onClick = { if (loopAllowed) onLoop(!state.loop) },
+                        label = { Text(stringResource(R.string.loop), maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Outlined.Repeat, null, Modifier.size(18.dp)) },
+                        modifier = Modifier.alpha(if (loopAllowed) 1f else MidiPlayerAlpha.DISABLED),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.Transparent,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            labelColor = MaterialTheme.colorScheme.onSurface,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                            iconColor = MaterialTheme.colorScheme.onSurface,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true, selected = state.loop,
+                            borderColor = MaterialTheme.colorScheme.outline, selectedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -332,6 +409,99 @@ private fun SpeedPopup(percent: Int, locked: Boolean, onSpeed: (Int) -> Unit) {
             Text(stringResource(R.string.speed_unavailable), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/**
+ * Over the seek bar: the loop section band and a tick per checkpoint (drawn, not touchable, so the
+ * slider below still gets drags), and a numbered pill per marker group above the track (touchable).
+ */
+@Composable
+private fun CheckpointMarkers(
+    checkpoints: List<Double>,
+    duration: Double,
+    loopFrom: Double?,
+    onJump: (Int) -> Unit,
+    onGroup: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = MidiPlayerTheme.colors
+    BoxWithConstraints(modifier) {
+        val inset = Dimens.seekTrackInset
+        val track = (maxWidth - inset * 2).coerceAtLeast(1.dp)
+        val gap = (Dimens.checkpointTouchWidth / track).coerceIn(0f, 1f)
+        val groups = remember(checkpoints, duration, gap) { Checkpoints.groups(checkpoints, duration, gap) }
+        Canvas(Modifier.matchParentSize()) {
+            if (duration <= 0.0) return@Canvas
+            val x0 = inset.toPx()
+            val w = size.width - 2 * x0
+            val cy = size.height / 2
+            if (loopFrom != null) {
+                val end = Checkpoints.sectionEnd(checkpoints, loopFrom, duration)
+                val a = x0 + w * (loopFrom / duration).toFloat()
+                val b = x0 + w * (end / duration).toFloat()
+                val h = Dimens.seekTrackHeight.toPx()
+                drawRect(c.checkpoint.copy(alpha = MidiPlayerAlpha.LOOP_SECTION), Offset(a, cy - h / 2), Size(b - a, h))
+            }
+            val tw = Dimens.checkpointTickWidth.toPx()
+            val th = Dimens.checkpointTickHeight.toPx()
+            for (t in checkpoints) {
+                if (t > duration) break
+                val x = x0 + w * (t / duration).toFloat()
+                drawRect(c.checkpoint, Offset(x - tw / 2, cy - th / 2), Size(tw, th))
+            }
+        }
+        for (g in groups) {
+            val label = if (g.single) "${g.first + 1}" else "${g.first + 1}\u2013${g.last + 1}"
+            val desc = stringResource(R.string.cp_jump, g.first + 1)
+            Box(
+                Modifier
+                    .offset(x = inset + track * g.fraction - Dimens.checkpointTouchWidth / 2)
+                    .size(Dimens.checkpointTouchWidth, Dimens.checkpointTouchHeight)
+                    .clickable(onClickLabel = desc) { if (g.single) onJump(g.first) else onGroup() },
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(
+                    Modifier.height(Dimens.checkpointPillHeight).widthIn(min = Dimens.checkpointPillMinWidth)
+                        .background(c.checkpoint, RoundedCornerShape(Dimens.radiusExtraSmall))
+                        .padding(horizontal = Dimens.checkpointPillPaddingH),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelSmall.tabular(), color = c.onCheckpoint, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** The checkpoint list: tap a row to jump, × to delete, "Hapus semua" at the bottom. */
+@Composable
+private fun CheckpointMenu(checkpoints: List<Double>, onJump: (Int) -> Unit, onRemove: (Int) -> Unit, onClear: () -> Unit) {
+    val c = MidiPlayerTheme.colors
+    checkpoints.forEachIndexed { i, t ->
+        DropdownMenuItem(
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.height(Dimens.checkpointPillHeight).widthIn(min = Dimens.checkpointPillMinWidth)
+                            .background(c.checkpoint, RoundedCornerShape(Dimens.radiusExtraSmall))
+                            .padding(horizontal = Dimens.checkpointPillPaddingH),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("${i + 1}", style = MaterialTheme.typography.labelSmall.tabular(), color = c.onCheckpoint) }
+                    Spacer(Modifier.width(Dimens.space3))
+                    Text(Format.time(t), style = MaterialTheme.typography.bodyMedium.tabular())
+                }
+            },
+            trailingIcon = {
+                IconButton(onClick = { onRemove(i) }) { Icon(Icons.Outlined.Close, stringResource(R.string.cp_delete, i + 1), Modifier.size(18.dp)) }
+            },
+            onClick = { onJump(i) },
+        )
+    }
+    HorizontalDivider()
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.cp_clear_all), color = MaterialTheme.colorScheme.error) },
+        onClick = onClear,
+    )
 }
 
 /** "Asli" (muted, outline) or the version name (text colour, primary border). */

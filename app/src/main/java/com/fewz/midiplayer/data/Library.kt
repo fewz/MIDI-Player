@@ -8,6 +8,7 @@ import com.fewz.midi.Note
 import com.fewz.midi.SmfReader
 import com.fewz.midi.SmfWriter
 import com.fewz.midi.Song
+import com.fewz.midiplayer.practice.Checkpoints
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -18,7 +19,8 @@ import java.util.UUID
  * ```
  * <root>/<song-id>/original.mid      imported bytes, written once, never changed
  * <root>/<song-id>/versions/<name>.mid
- * <root>/<song-id>/song.json         title, import time, hand source, last hand choice, counts
+ * <root>/<song-id>/song.json         title, import time, hand source, last hand choice, counts,
+ *                                    checkpoints per file ("" = original, else the version name)
  * <root>/<song-id>/draft.json        editor autosave
  * ```
  * Stateless: every call reads the disk, so it can be used from any thread (not at the same time
@@ -52,6 +54,7 @@ class Library(private val root: File, private val clock: () -> Long = System::cu
                 noteCount = song.notes.size,
                 duration = song.notes.maxOf { it.end },
                 lastHandChoice = null,
+                checkpoints = emptyMap(),
             )
             writeMeta(dir, meta)
         } catch (e: IOException) {
@@ -136,16 +139,46 @@ class Library(private val root: File, private val clock: () -> Long = System::cu
         val f = versionFile(id, name)
         if (!f.isFile) throw LibraryException(LibraryError.NOT_FOUND, "Versi \"$name\" tidak ditemukan.")
         if (!f.delete()) throw LibraryException(LibraryError.IO, "Gagal menghapus versi.")
+        try {
+            updateMeta(id) { m -> m.copy(checkpoints = m.checkpoints.filterKeys { !it.equals(cpKey(name), ignoreCase = true) }) }
+        } catch (_: LibraryException) {
+            // the version is gone; stale checkpoints in song.json are harmless
+        }
     }
 
     // ---- song.json ------------------------------------------------------------------------
 
     /** Remembers the player's hand choice for this song (spec decision 9); null forgets it. */
-    fun setLastHandChoice(id: String, choice: String?) {
+    fun setLastHandChoice(id: String, choice: String?) = updateMeta(id) { it.copy(lastHandChoice = choice) }
+
+    /** Checkpoints (seconds, sorted) of the original ([version] null) or of a version. */
+    fun checkpoints(id: String, version: String?): List<Double> {
+        val meta = readMeta(requireSong(id)) ?: return emptyList()
+        val key = cpKey(version)
+        return meta.checkpoints.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value ?: emptyList()
+    }
+
+    /** Replaces the checkpoints of the original ([version] null) or of a version; empty removes them. */
+    fun setCheckpoints(id: String, version: String?, list: List<Double>) = updateMeta(id) { m ->
+        val key = cpKey(version)
+        val rest = m.checkpoints.filterKeys { !it.equals(key, ignoreCase = true) }
+        val clean = Checkpoints.sanitize(list)
+        m.copy(checkpoints = if (clean.isEmpty()) rest else rest + (key to clean))
+    }
+
+    /** "Save as" from the editor: the new version [to] starts with the checkpoints of [from] (null = original). */
+    fun copyCheckpoints(id: String, from: String?, to: String) {
+        val list = checkpoints(id, from)
+        if (list.isNotEmpty()) setCheckpoints(id, to, list)
+    }
+
+    private fun cpKey(version: String?) = version?.trim() ?: ""
+
+    private fun updateMeta(id: String, change: (Meta) -> Meta) {
         val dir = requireSong(id)
         val meta = readMeta(dir) ?: throw LibraryException(LibraryError.NOT_FOUND, "File tidak ditemukan. Mungkin sudah dihapus.")
         try {
-            writeMeta(dir, meta.copy(lastHandChoice = choice))
+            writeMeta(dir, change(meta))
         } catch (e: IOException) {
             throw ioError(e)
         }
@@ -216,6 +249,7 @@ class Library(private val root: File, private val clock: () -> Long = System::cu
     private data class Meta(
         val title: String, val importedAt: Long, val handSource: HandSource,
         val noteCount: Int, val duration: Double, val lastHandChoice: String?,
+        val checkpoints: Map<String, List<Double>>,
     )
 
     private fun songDir(id: String): File {
@@ -265,9 +299,22 @@ class Library(private val root: File, private val clock: () -> Long = System::cu
             noteCount = (m["noteCount"] as Number).toInt(),
             duration = (m["durationSeconds"] as Number).toDouble(),
             lastHandChoice = m["lastHandChoice"] as String?,
+            checkpoints = readCheckpoints(m["checkpoints"]),
         )
     } catch (e: Exception) {
         null
+    }
+
+    /** A missing or broken "checkpoints" field is no checkpoints, never a broken song. */
+    private fun readCheckpoints(v: Any?): Map<String, List<Double>> {
+        val m = v as? Map<*, *> ?: return emptyMap()
+        val out = LinkedHashMap<String, List<Double>>()
+        for ((k, list) in m) {
+            if (k !is String || list !is List<*>) continue
+            val clean = Checkpoints.sanitize(list.filterIsInstance<Number>().map { it.toDouble() })
+            if (clean.isNotEmpty()) out[k] = clean
+        }
+        return out
     }
 
     private fun writeMeta(dir: File, m: Meta) = atomicWrite(
@@ -277,7 +324,7 @@ class Library(private val root: File, private val clock: () -> Long = System::cu
                 "title" to m.title, "importedAt" to m.importedAt, "handSource" to m.handSource.name,
                 "noteCount" to m.noteCount.toLong(), "durationSeconds" to m.duration,
                 "lastHandChoice" to m.lastHandChoice,
-            ),
+            ) + (if (m.checkpoints.isEmpty()) emptyMap() else mapOf("checkpoints" to m.checkpoints)),
         ),
     )
 

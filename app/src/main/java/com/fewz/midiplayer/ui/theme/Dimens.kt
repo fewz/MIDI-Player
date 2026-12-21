@@ -35,6 +35,18 @@ object Dimens {
     val playerScrimHeight = 112.dp    // scrimTop gradient length
     val progressLineHidden = 2.dp     // progress line when player controls are hidden
 
+    // ---- Checkpoints (docs/design/checkpoints.md) ----
+    val checkpointPillHeight = 14.dp  // numbered marker above the seek-bar track
+    val checkpointPillMinWidth = 14.dp
+    val checkpointPillPaddingH = 4.dp
+    val checkpointTickWidth = 2.dp
+    val checkpointTickHeight = 8.dp   // centred on the track
+    val checkpointTouchWidth = 40.dp  // markers closer than this merge into one group
+    val checkpointTouchHeight = 18.dp // top part of row 2; the rest stays for the slider
+    val checkpointMenuWidth = 240.dp
+    val seekTrackInset = 8.dp         // half the 16 dp slider thumb: where the track starts
+    val seekTrackHeight = 4.dp
+
     // ---- Borders, dots, swatches ----
     val border = 1.dp
     val statusDot = 8.dp              // ok / dirty dot

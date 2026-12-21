@@ -211,6 +211,40 @@ class LibraryTest {
         assertEquals("a", lib.get(e.id)!!.title)
     }
 
+    @Test fun checkpointsArePerVersionAndSurviveOtherWrites() {
+        val e = lib.import(bytes, "a.mid")
+        lib.saveAs(e.id, "Edit 1", songOf(note(60, 0.0, 1.0)))
+        assertTrue(lib.checkpoints(e.id, null).isEmpty())
+        lib.setCheckpoints(e.id, null, listOf(30.0, 10.0))
+        lib.setCheckpoints(e.id, "Edit 1", listOf(5.0))
+        lib.setLastHandChoice(e.id, "LEFT") // another song.json write keeps them
+        val fresh = Library(root)
+        assertEquals(listOf(10.0, 30.0), fresh.checkpoints(e.id, null))
+        assertEquals(listOf(5.0), fresh.checkpoints(e.id, "edit 1")) // names match case-insensitively
+        lib.setCheckpoints(e.id, null, emptyList())
+        assertTrue(lib.checkpoints(e.id, null).isEmpty())
+        assertEquals(listOf(5.0), lib.checkpoints(e.id, "Edit 1"))
+    }
+
+    @Test fun copyAndDeleteVersionCheckpoints() {
+        val e = lib.import(bytes, "a.mid")
+        lib.setCheckpoints(e.id, null, listOf(2.0))
+        lib.saveAs(e.id, "v2", songOf(note(60, 0.0, 1.0)))
+        lib.copyCheckpoints(e.id, null, "v2")
+        assertEquals(listOf(2.0), lib.checkpoints(e.id, "v2"))
+        lib.deleteVersion(e.id, "V2")
+        assertTrue(lib.checkpoints(e.id, "v2").isEmpty())
+        assertEquals(listOf(2.0), lib.checkpoints(e.id, null))
+    }
+
+    @Test fun oldOrBrokenCheckpointFieldStillLoads() {
+        val e = lib.import(bytes, "a.mid")
+        val meta = File(File(root, e.id), "song.json")
+        meta.writeText(meta.readText().trimEnd().removeSuffix("}") + ",\"checkpoints\":{\"\":[\"x\",4,1.5],\"bad\":3}}")
+        assertEquals(listOf(1.5, 4.0), lib.checkpoints(e.id, null))
+        assertNotNull(lib.get(e.id))
+    }
+
     // ---- draft ----
 
     @Test fun draftRoundTrip() {

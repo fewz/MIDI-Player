@@ -18,6 +18,7 @@ import com.fewz.midiplayer.data.KeyboardRange
 import com.fewz.midiplayer.data.LibraryError
 import com.fewz.midiplayer.data.LibraryException
 import com.fewz.midiplayer.midi.MidiEvent
+import com.fewz.midiplayer.practice.Checkpoints
 import com.fewz.midiplayer.practice.ClockMath
 import com.fewz.midiplayer.practice.FoldResult
 import com.fewz.midiplayer.practice.KeyKind
@@ -30,6 +31,7 @@ import com.fewz.midiplayer.practice.UserHands
 import com.fewz.midiplayer.roll.PitchRange
 import com.fewz.midiplayer.roll.RollViewport
 import com.fewz.midiplayer.roll.SortedNoteSource
+import com.fewz.midiplayer.ui.common.Format
 import com.fewz.midiplayer.ui.common.ToastKind
 import com.fewz.midiplayer.ui.common.ToastMessage
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +69,11 @@ data class PlayerState(
     val atEnd: Boolean = false,
     /** False once the phone's MediaPlayer refused a speed change (only matters without a keyboard). */
     val phoneSpeedSupported: Boolean = true,
+    /** Checkpoints of this file (seconds, sorted). */
+    val checkpoints: List<Double> = emptyList(),
+    /** Loop the section from [loopFrom] to the next checkpoint (or the song end). */
+    val loop: Boolean = false,
+    val loopFrom: Double = 0.0,
 ) {
     val empty: Boolean get() = load is PlayerLoad.Ready && noteCount == 0
 }
@@ -122,6 +129,14 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
     var windowSeconds by mutableDoubleStateOf(RollViewport.DEFAULT_WINDOW_PLAYER)
         private set
 
+    /**
+     * Silent lead-in: after a jump to a checkpoint (or a loop restart) the clock starts 2 s early, and
+     * notes starting before the checkpoint are hidden, not played and not waited for, until the next
+     * manual seek. Minus infinity = off.
+     */
+    var quietBefore by mutableDoubleStateOf(Double.NEGATIVE_INFINITY)
+        private set
+
     // ---- loaded song ----------------------------------------------------------------------
     /** The notes to draw and practise: a folded copy when a calibrated keyboard is connected. */
     var notes: SortedNoteSource by mutableStateOf(SortedNoteSource(emptyList()))
@@ -141,6 +156,8 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
 
     private val audio = FallbackPlayer(app)
     private var audioRunning = false
+    /** Phone sound is on but held at [quietBefore] until the clock reaches it (silent lead-in). */
+    private var audioHeld = false
     private var playJob: Job? = null
     private var lastFrameNanos = 0L
     private var graceUntil = 0.0
@@ -206,6 +223,9 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
                         ?: throw LibraryException(LibraryError.NOT_FOUND, getApplication<Application>().getString(R.string.err_file_missing))
                     e to (if (version == null) library.loadOriginal(songId) else library.loadVersion(songId, version))
                 }
+                val checkpoints = withContext(Dispatchers.IO) {
+                    try { library.checkpoints(songId, version) } catch (_: LibraryException) { emptyList() }
+                }
                 original = loaded
                 val folded = buildPractice(currentKeyboardRange())
                 duration = loaded.notes.maxOfOrNull { it.end } ?: 0.0
@@ -214,10 +234,12 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
                 val hands = if (connected) remembered ?: UserHands.BOTH else UserHands.NONE
                 engine = PracticeEngine(song.notes, hands, waitMode = false)
                 time = 0.0; uiTime = 0.0
+                quietBefore = Double.NEGATIVE_INFINITY
                 _state.update {
                     it.copy(
                         load = PlayerLoad.Ready, title = entry.title, duration = duration,
                         noteCount = loaded.notes.size, hands = hands, waitMode = false, playing = false, atEnd = false,
+                        checkpoints = checkpoints, loop = false, loopFrom = 0.0,
                     )
                 }
                 toastFolded(folded)
@@ -258,7 +280,9 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         audio.release()
         val folded = buildPractice(kb)
         val s = _state.value
-        engine = PracticeEngine(song.notes, s.hands, s.waitMode).also { it.seek(time) }
+        engine = PracticeEngine(song.notes, s.hands, s.waitMode).also {
+            if (quietBefore > time) it.seek(time, quietBefore) else it.seek(time)
+        }
         keys = emptyMap()
         waitPill = emptyList()
         toastFolded(folded)
@@ -297,6 +321,12 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
             var t = ClockMath.advance(time, dt, effectiveSpeed(), duration)
             if (audioRunning && audio.isPlaying && now > graceUntil) t = ClockMath.reconcile(t, audio.positionSeconds)
             time = t
+            // loop: the end of the section jumps back to its start (with the lead-in)
+            if (s.loop && s.checkpoints.isNotEmpty() && Checkpoints.loopReached(s.checkpoints, s.loopFrom, time, duration)) {
+                moveClock(Checkpoints.jumpTarget(s.loopFrom), quiet = s.loopFrom)
+            }
+            // the silent lead-in is over: the phone sound starts at the checkpoint
+            if (audioHeld && audioRunning && time >= quietBefore - 1e-6) startHeldAudio()
         }
         val f = eng.update(time)
         if (f.waiting && f.time < time) time = f.time
@@ -366,10 +396,17 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
             val key = s.hands
             val ok = audio.isLoaded(key) || audio.load(Song(appNotes, song.pedal), key)
             if (ok) {
-                val speed = if (audio.speedSupported) Speed.factor(s.speedPercent).toFloat() else 1f
-                audioRunning = audio.start(time, speed)
-                graceUntil = nowSeconds() + 0.4
-                if (!audioRunning) toast(R.string.sound_error, ToastKind.ERROR)
+                if (quietBefore > time + 1e-6) {
+                    // silent lead-in: the sound starts when the clock reaches the checkpoint
+                    audio.seekTo(quietBefore)
+                    audioRunning = true
+                    audioHeld = true
+                } else {
+                    audioHeld = false
+                    audioRunning = audio.start(time, audioSpeed())
+                    graceUntil = nowSeconds() + 0.4
+                    if (!audioRunning) toast(R.string.sound_error, ToastKind.ERROR)
+                }
             } else {
                 toast(R.string.sound_error, ToastKind.ERROR)
             }
@@ -382,9 +419,19 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         _state.update { it.copy(playing = true, atEnd = false, phoneSpeedSupported = audio.speedSupported) }
     }
 
+    private fun audioSpeed(): Float = if (audio.speedSupported) Speed.factor(_state.value.speedPercent).toFloat() else 1f
+
+    private fun startHeldAudio() {
+        audioHeld = false
+        audioRunning = audio.start(time, audioSpeed())
+        graceUntil = nowSeconds() + 0.4
+        if (!audioRunning) toast(R.string.sound_error, ToastKind.ERROR)
+    }
+
     fun pause() {
         playJob?.cancel()
         playJob = null
+        audioHeld = false
         val wasPlaying = _state.value.playing
         if (audioRunning) {
             audio.pause()
@@ -400,15 +447,34 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         _state.update { it.copy(atEnd = true) }
     }
 
-    /** Jumps to [t] seconds; sounding notes are stopped. */
+    /** Jumps to [t] seconds; sounding notes are stopped. With loop on, the section becomes the one [t] is in. */
     fun seekTo(t: Double) {
+        moveClock(t)
+        val s = _state.value
+        if (s.loop) _state.update { it.copy(loopFrom = Checkpoints.sectionStart(s.checkpoints, time)) }
+    }
+
+    /**
+     * Moves the clock without touching the loop section (the loop itself and checkpoint jumps).
+     * [quiet] > [t] starts a silent lead-in up to [quiet]; otherwise any lead-in ends.
+     */
+    private fun moveClock(t: Double, quiet: Double = Double.NEGATIVE_INFINITY) {
         time = t.coerceIn(0.0, duration)
         uiTime = time
         lastUiTime = time
-        engine?.seek(time)
+        quietBefore = if (quiet > time + 1e-6) quiet else Double.NEGATIVE_INFINITY
+        if (quietBefore > time) engine?.seek(time, quietBefore) else engine?.seek(time)
         if (audioRunning) {
-            audio.seekTo(time)
-            graceUntil = nowSeconds() + 0.4
+            if (quietBefore > time) {
+                audio.pause()
+                audio.seekTo(quietBefore)
+                audioHeld = true
+            } else if (audioHeld) {
+                startHeldAudio()
+            } else {
+                audio.seekTo(time)
+                graceUntil = nowSeconds() + 0.4
+            }
         }
         midi.sendAllNotesOff()
         if (_state.value.atEnd && time < duration - 0.01) _state.update { it.copy(atEnd = false) }
@@ -430,6 +496,72 @@ class PlayerViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
         if (resumeAfterScrub) {
             resumeAfterScrub = false
             if (time < duration - 0.01) play()
+        }
+    }
+
+    // ---- checkpoints and loop -------------------------------------------------------------
+
+    /** Adds a checkpoint at the hit line. */
+    fun addCheckpoint() {
+        val s = _state.value
+        if (s.load !is PlayerLoad.Ready || s.empty) return
+        when (val r = Checkpoints.add(s.checkpoints, time)) {
+            is Checkpoints.AddResult.Added -> {
+                setCheckpoints(r.list)
+                toast(R.string.cp_added, ToastKind.OK, r.index + 1, Format.time(time))
+            }
+            Checkpoints.AddResult.TooClose -> toast(R.string.cp_too_close, ToastKind.WARN)
+            Checkpoints.AddResult.Full -> toast(R.string.cp_full, ToastKind.WARN, Checkpoints.MAX_COUNT)
+        }
+    }
+
+    fun removeCheckpoint(index: Int) {
+        val list = _state.value.checkpoints
+        if (index !in list.indices) return
+        setCheckpoints(Checkpoints.remove(list, index))
+        toast(R.string.cp_removed)
+    }
+
+    fun clearCheckpoints() {
+        if (_state.value.checkpoints.isEmpty()) return
+        setCheckpoints(emptyList())
+        toast(R.string.cp_cleared)
+    }
+
+    /** Jumps to checkpoint [index] (minus the lead-in); playing keeps playing, paused stays paused. */
+    fun jumpToCheckpoint(index: Int) {
+        val s = _state.value
+        val t = s.checkpoints.getOrNull(index) ?: return
+        if (s.load !is PlayerLoad.Ready) return
+        moveClock(Checkpoints.jumpTarget(t), quiet = t)
+        if (s.loop) _state.update { it.copy(loopFrom = t) }
+    }
+
+    fun setLoop(on: Boolean) {
+        val s = _state.value
+        val allowed = on && s.checkpoints.isNotEmpty()
+        if (allowed == s.loop) return
+        val from = Checkpoints.sectionStart(s.checkpoints, time)
+        _state.update { it.copy(loop = allowed, loopFrom = from) }
+        if (allowed) {
+            toast(R.string.loop_on, ToastKind.OK, Format.time(from), Format.time(Checkpoints.sectionEnd(s.checkpoints, from, duration)))
+        }
+    }
+
+    private fun setCheckpoints(list: List<Double>) {
+        _state.update {
+            it.copy(
+                checkpoints = list,
+                loop = it.loop && list.isNotEmpty(),
+                loopFrom = Checkpoints.keepSection(list, it.loopFrom, time),
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                library.setCheckpoints(songId, version, list)
+            } catch (e: LibraryException) {
+                toast(R.string.cp_save_error, ToastKind.ERROR, e.message ?: "")
+            }
         }
     }
 

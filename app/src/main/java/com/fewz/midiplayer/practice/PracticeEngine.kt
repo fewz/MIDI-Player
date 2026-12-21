@@ -109,6 +109,9 @@ class PracticeEngine(
     private val pressedAt = HashMap<Int, Double>()
     private val pendingOffs = ArrayList<Note>()
 
+    /** Notes starting before this are ignored (not played, waited for or lit): a silent lead-in. */
+    private var quietBefore = Double.NEGATIVE_INFINITY
+
     init {
         rebuild()
         seekInternal(0.0)
@@ -126,7 +129,19 @@ class PracticeEngine(
     }
 
     /** Jumps to [time]. Notes sounding are stopped in the next frame's autoOff; nothing in between is played. */
-    fun seek(time: Double) = seekInternal(time)
+    fun seek(time: Double) {
+        quietBefore = Double.NEGATIVE_INFINITY
+        seekInternal(time)
+    }
+
+    /**
+     * Jumps to [time] before a checkpoint [quietBefore]: the time up to the checkpoint is a silent
+     * lead-in, notes starting before it are ignored until the next [seek].
+     */
+    fun seek(time: Double, quietBefore: Double) {
+        this.quietBefore = quietBefore
+        seekInternal(time)
+    }
 
     /** A key went down at song time [songTime]. */
     fun noteOn(pitch: Int, songTime: Double) {
@@ -214,8 +229,9 @@ class PracticeEngine(
         pendingOffs += sounding
         sounding.clear()
         lastTime = time
-        autoNext = autoNotes.indexOfFirst { it.start >= time - EPS }.let { if (it < 0) autoNotes.size else it }
-        chordNext = chords.indexOfFirst { it[0].start >= time - EPS }.let { if (it < 0) chords.size else it }
+        val from = maxOf(time, quietBefore)
+        autoNext = autoNotes.indexOfFirst { it.start >= from - EPS }.let { if (it < 0) autoNotes.size else it }
+        chordNext = chords.indexOfFirst { it[0].start >= from - EPS }.let { if (it < 0) chords.size else it }
         consumed.clear()
     }
 
@@ -230,7 +246,7 @@ class PracticeEngine(
         for (i in lo until userNotes.size) {
             val n = userNotes[i]
             if (n.start > t + EPS) break
-            if (n.end > t + EPS) expected[n.pitch] = n.hand
+            if (n.end > t + EPS && n.start >= quietBefore - EPS) expected[n.pitch] = n.hand
         }
         for (n in pending) expected[n.pitch] = n.hand
         val out = HashMap<Int, KeyState>()

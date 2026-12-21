@@ -195,6 +195,7 @@ fun PlayerScreen(
                     val k = vm.keys[p]
                     if (k?.kind == KeyKind.EXPECTED_HELD) flashOf(k.pressedAt, vm.wallNow) else 0f
                 },
+                hideBefore = { vm.quietBefore },
             ),
             onLayout = { layout = it },
             modifier = Modifier.fillMaxSize().then(gestures),
@@ -223,6 +224,11 @@ fun PlayerScreen(
                 onScrubStart = { vm.scrubStart() },
                 onScrub = { vm.scrubTo(it) },
                 onScrubEnd = { vm.scrubEnd() },
+                onAddCheckpoint = { touchStamp++; vm.addCheckpoint() },
+                onJumpCheckpoint = { touchStamp++; vm.jumpToCheckpoint(it) },
+                onRemoveCheckpoint = { vm.removeCheckpoint(it) },
+                onClearCheckpoints = { vm.clearCheckpoints() },
+                onLoop = { touchStamp++; vm.setLoop(it) },
                 onMenuOpenChange = { menuOpen = it },
                 modifier = Modifier.pointerInput(Unit) {
                     awaitEachGesture {
